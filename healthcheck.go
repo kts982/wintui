@@ -71,35 +71,52 @@ func runDoctorReport(full, devTools bool) healthReport {
 
 // ── Check implementations ─────────────────────────────────────────
 
+var (
+	configDirWriteableFn = isConfigDirWriteable
+	doctorWingetPathFn   = resolveWingetPath
+)
+
 func checkWinTUI() healthCheck {
 	exePath, _ := currentExecutablePath()
 	mode := "dev build"
 	if exePath != "" && pathLooksLikeInstalledWinTUI(exePath) {
 		mode = "installed"
 	}
+	writeable := configDirWriteableFn()
 	configState := "config writeable"
-	if !isConfigDirWriteable() {
+	status := "PASS"
+	rec := ""
+	if !writeable {
 		configState = "config NOT writeable"
+		status = "WARN"
+		rec = "Check permissions on the WinTUI config directory (%APPDATA%\\wintui) so settings and history can be saved."
 	}
 	versionLabel := "v" + version
 	if version == "dev" {
 		versionLabel = "dev"
 	}
 	return healthCheck{
-		Check:   "WinTUI",
-		Status:  "PASS",
-		Details: fmt.Sprintf("%s · %s · %s", versionLabel, mode, configState),
+		Check:          "WinTUI",
+		Status:         status,
+		Details:        fmt.Sprintf("%s · %s · %s", versionLabel, mode, configState),
+		Recommendation: rec,
 	}
 }
 
 func checkWingetTool() healthCheck {
-	path, err := exec.LookPath("winget")
+	path, err := doctorWingetPathFn()
 	if err != nil {
+		details := "Not found"
+		rec := "Install App Installer from Microsoft Store."
+		if strings.Contains(err.Error(), "refusing winget") {
+			details = err.Error()
+			rec = "Remove the untrusted winget binary from PATH so WindowsApps winget is resolved."
+		}
 		return healthCheck{
 			Check:          "winget",
 			Status:         "FAIL",
-			Details:        "Not found",
-			Recommendation: "Install App Installer from Microsoft Store.",
+			Details:        details,
+			Recommendation: rec,
 		}
 	}
 	rawOut, runErr := cmdOutputErr(path, "--version")

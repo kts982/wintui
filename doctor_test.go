@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -142,5 +143,88 @@ func TestPluralIssues(t *testing.T) {
 	}
 	if got := pluralIssues(0); got != "0 issues" {
 		t.Errorf("pluralIssues(0) = %q, want %q", got, "0 issues")
+	}
+}
+
+func TestCheckWinTUIWarnsWhenConfigDirUnwriteable(t *testing.T) {
+	orig := configDirWriteableFn
+	t.Cleanup(func() { configDirWriteableFn = orig })
+	configDirWriteableFn = func() bool { return false }
+
+	got := checkWinTUI()
+	if got.Status != "WARN" {
+		t.Errorf("Status = %q, want WARN", got.Status)
+	}
+	if !strings.Contains(got.Details, "config NOT writeable") {
+		t.Errorf("Details = %q, want mention of config NOT writeable", got.Details)
+	}
+	if got.Recommendation == "" {
+		t.Error("expected non-empty recommendation when config dir is not writeable")
+	}
+}
+
+func TestCheckWingetToolFailsOnRefusedPath(t *testing.T) {
+	orig := doctorWingetPathFn
+	t.Cleanup(func() { doctorWingetPathFn = orig })
+	doctorWingetPathFn = func() (string, error) {
+		return "", errors.New(`refusing winget at "C:\evil\winget.exe": not under a known system app location`)
+	}
+
+	got := checkWingetTool()
+	if got.Status != "FAIL" {
+		t.Errorf("Status = %q, want FAIL", got.Status)
+	}
+	if !strings.Contains(got.Details, "refusing winget") {
+		t.Errorf("Details = %q, want refusal detail", got.Details)
+	}
+	if !strings.Contains(got.Recommendation, "PATH") {
+		t.Errorf("Recommendation = %q, want PATH guidance", got.Recommendation)
+	}
+}
+
+func TestRunDoctorPrimesCacheFromDisk(t *testing.T) {
+	origSettings := appSettings
+	origExit := cliExitCode
+	t.Cleanup(func() {
+		appSettings = origSettings
+		cliExitCode = origExit
+		cache.invalidate()
+		cache.deleteDiskCache()
+	})
+	appSettings = DefaultSettings()
+	cliExitCode = 0
+
+	// Write a fresh cache to scratch disk, then clear in-memory state to mimic a cold CLI invocation.
+	cache.setInstalled([]Package{{ID: "Git.Git", Name: "Git", Version: "2.40", Source: "winget"}})
+	cache.setUpgradeable([]Package{{ID: "Git.Git", Name: "Git", Version: "2.40", Available: "2.41", Source: "winget"}})
+	cache.invalidate()
+	if !cache.getUpgradeableSavedAt().IsZero() {
+		t.Fatal("expected zero in-memory savedAt after invalidate")
+	}
+
+	var buf bytes.Buffer
+	if err := runDoctor(doctorOptions{JSON: true}, &buf); err != nil {
+		t.Fatalf("runDoctor err = %v", err)
+	}
+	if cache.getUpgradeableSavedAt().IsZero() {
+		t.Fatalf("expected runDoctor to prime in-memory cache from disk, got savedAt=%v", cache.getUpgradeableSavedAt())
+	}
+
+	var out doctorOutput
+	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	var updatesCheck *healthCheck
+	for i := range out.Checks {
+		if out.Checks[i].Check == "Updates" {
+			updatesCheck = &out.Checks[i]
+			break
+		}
+	}
+	if updatesCheck == nil {
+		t.Fatal("Updates check missing from doctor output")
+	}
+	if updatesCheck.Status != "PASS" || !strings.Contains(updatesCheck.Details, "1 visible") {
+		t.Errorf("Updates check = %+v, want PASS with 1 visible update", *updatesCheck)
 	}
 }

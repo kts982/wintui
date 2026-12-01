@@ -203,6 +203,13 @@ func pluralIssues(n int) string {
 }
 
 func runDoctor(opts doctorOptions, out io.Writer) error {
+	// Prime the in-memory cache from disk so CLI `wintui doctor` reports the
+	// same cached scan age and upgrade counts as the TUI Health tab.
+	if cache.getUpgradeableSavedAt().IsZero() {
+		if inst, upgr, savedAt, ok := cache.loadFromDisk(); ok {
+			cache.prime(inst, upgr, savedAt)
+		}
+	}
 	report := runDoctorReport(opts.Full, opts.DevTools)
 	result := buildDoctorOutput(report)
 	cliExitCode = result.ExitCode
