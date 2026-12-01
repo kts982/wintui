@@ -756,6 +756,53 @@ func splitWingetShowKeyValue(line string) (key, val string, ok bool) {
 	}
 }
 
+// showLineIndented reports whether a `winget show` line belongs to the field
+// above it. winget indents by two spaces both the lines of a multi-line value
+// (release notes, tags) and the fields of the Installer section.
+func showLineIndented(line string) bool {
+	return strings.HasPrefix(line, "  ")
+}
+
+// showBlock returns the trimmed lines indented under lines[i], and the index
+// of the last line it took. A blank line stays in the block when another
+// indented line follows it: release notes have paragraphs, and winget prints
+// the blank line between them as the bare indent. Otherwise it ends the block.
+func showBlock(lines []string, i int) (block []string, last int) {
+	last = i
+	for j := i + 1; j < len(lines); j++ {
+		if strings.TrimSpace(lines[j]) == "" {
+			continue
+		}
+		if !showLineIndented(lines[j]) {
+			break
+		}
+		for k := last + 1; k <= j; k++ {
+			block = append(block, strings.TrimSpace(lines[k]))
+		}
+		last = j
+	}
+	return block, last
+}
+
+// parseShowInstallerSection reads the fields winget prints under the
+// "Installer:" heading. Only the three the detail view uses are taken.
+func parseShowInstallerSection(d *PackageDetail, block []string) {
+	for _, line := range block {
+		key, val, ok := splitWingetShowKeyValue(line)
+		if !ok {
+			continue
+		}
+		switch wingetShowFieldLookup[key] {
+		case "InstallerType":
+			d.InstallerType = val
+		case "InstallerURL":
+			d.InstallerURL = val
+		case "ReleaseDate":
+			d.ReleaseDate = val
+		}
+	}
+}
+
 func parseWingetShow(output string) PackageDetail {
 	var d PackageDetail
 
@@ -776,20 +823,32 @@ func parseWingetShow(output string) PackageDetail {
 	// Parse key: value pairs, handling multi-line indented values and
 	// localised field labels (including full-width colons in CJK locales).
 	for i := 0; i < len(lines); i++ {
+		// An indented line is part of the value above it, never a field of
+		// its own: a release-notes line such as "  Version: 2.0 adds ..."
+		// must not overwrite the package version.
+		if showLineIndented(lines[i]) {
+			continue
+		}
 		key, val, ok := splitWingetShowKeyValue(lines[i])
 		if !ok {
 			continue
 		}
 
-		for i+1 < len(lines) && len(lines[i+1]) > 2 && lines[i+1][:2] == "  " {
-			i++
+		block, last := showBlock(lines, i)
+		i = last
+
+		field := wingetShowFieldLookup[key]
+		if field == "Installer" {
+			parseShowInstallerSection(&d, block)
+			continue
+		}
+		for _, line := range block {
 			if val != "" {
 				val += "\n"
 			}
-			val += strings.TrimSpace(lines[i])
+			val += line
 		}
 
-		field := wingetShowFieldLookup[key]
 		switch field {
 		case "Version":
 			d.Version = val

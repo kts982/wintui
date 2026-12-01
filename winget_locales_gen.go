@@ -96,6 +96,17 @@ var wingetShowFieldLookup = map[string]string{
 	"主页":                                   "Homepage",        // zh-CN
 	"首頁":                                   "Homepage",        // zh-TW
 	"홈페이지":                                 "Homepage",        // ko-KR
+	"Instalador":                           "Installer",       // es-ES
+	"Instaladora":                          "Installer",       // pt-BR
+	"Installationsprogramm":                "Installer",       // de-DE
+	"Installer":                            "Installer",       // en-US
+	"Programma di installazione":           "Installer",       // it-IT
+	"Programme d'installation":             "Installer",       // fr-FR
+	"Установщик":                           "Installer",       // ru-RU
+	"インストーラー":                              "Installer",       // ja-JP
+	"安装":                                   "Installer",       // zh-CN
+	"安裝程式":                                 "Installer",       // zh-TW
+	"설치 관리자":                               "Installer",       // ko-KR
 	"Installer Type":                       "InstallerType",   // en-US
 	"Installertyp":                         "InstallerType",   // de-DE
 	"Tipo de instalador":                   "InstallerType",   // es-ES

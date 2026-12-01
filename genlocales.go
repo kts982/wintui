@@ -51,6 +51,8 @@ var headerKeys = map[string]string{
 // Resource keys winget uses for `winget show` field labels. Verified against
 // src/AppInstallerCLIPackage/Shared/Strings/en-us/winget.resw. Trailing
 // colons/whitespace are stripped when building wingetShowFieldLookup.
+// "Installer" is the heading of the section that holds the installer type,
+// URL and release date, not a field with a value of its own.
 var showFieldKeys = map[string]string{
 	"ShowLabelVersion":              "Version",
 	"ShowLabelPublisher":            "Publisher",
@@ -63,6 +65,7 @@ var showFieldKeys = map[string]string{
 	"ShowLabelReleaseNotesUrl":      "ReleaseNotesURL",
 	"ShowLabelInstallerReleaseDate": "ReleaseDate",
 	"ShowLabelTags":                 "Tags",
+	"ShowLabelInstaller":            "Installer",
 	"ShowLabelInstallerType":        "InstallerType",
 	"ShowLabelInstallerUrl":         "InstallerURL",
 	"ShowLabelMoniker":              "Moniker",

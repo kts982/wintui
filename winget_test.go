@@ -678,6 +678,95 @@ func TestAutoElevateHints(t *testing.T) {
 	}
 }
 
+// show_firefox_nested.txt is a capture of winget 1.30.310 (`winget show --id
+// Mozilla.Firefox --exact --source winget`, 2026-12-01). show_firefox.txt
+// above is a hand-written sample with every field at the top level, which
+// winget does not print: the installer type, URL and release date sit indented
+// under "Installer:", and a blank line in the release notes is the bare indent.
+func TestParseWingetShowNestedInstallerSection(t *testing.T) {
+	got := parseWingetShow(strings.ReplaceAll(loadWingetFixture(t, "show_firefox_nested.txt"), "\n", "\r\n"))
+
+	if got.Name != "Mozilla Firefox (en-US)" || got.ID != "Mozilla.Firefox" || got.Version != "160.0.1" {
+		t.Fatalf("name, id, version = (%q, %q, %q)", got.Name, got.ID, got.Version)
+	}
+	if got.InstallerType != "nullsoft" || got.ReleaseDate != "2026-11-17" ||
+		!strings.HasPrefix(got.InstallerURL, "https://download-installer.cdn.mozilla.net/pub/firefox/releases/160.0.1/") {
+		t.Errorf("installer section = (type %q, date %q, url %q)", got.InstallerType, got.ReleaseDate, got.InstallerURL)
+	}
+
+	// Everything after the blank line that follows the first line used to be dropped.
+	notes := strings.Split(got.ReleaseNotes, "\n")
+	if len(notes) != 11 {
+		t.Fatalf("ReleaseNotes has %d lines, want 11:\n%s", len(notes), got.ReleaseNotes)
+	}
+	if !strings.HasPrefix(notes[0], "Version 160.0.1, first offered") || notes[1] != "" || notes[2] != "Fixed" ||
+		notes[10] != "- Reference link to 160.0 release notes." {
+		t.Errorf("ReleaseNotes = %q", notes)
+	}
+
+	if got.ReleaseNotesURL != "https://www.firefox.com/en-US/firefox/160.0.1/releasenotes/" {
+		t.Errorf("ReleaseNotesURL = %q", got.ReleaseNotesURL)
+	}
+	if got.Tags != "browser\ngecko\ninternet\nquantum\nspidermonkey\nweb\nweb-browser\nwebpage" {
+		t.Errorf("Tags = %q", got.Tags)
+	}
+	if got.Publisher != "Mozilla" || got.Moniker != "firefox" || got.License != "MPL-2.0" {
+		t.Errorf("publisher, moniker, license = (%q, %q, %q)", got.Publisher, got.Moniker, got.License)
+	}
+}
+
+func TestParseWingetShowNotesLinesAreNotFields(t *testing.T) {
+	raw := strings.Join([]string{
+		"Found Example [Example.App]",
+		"Version: 1.0",
+		"Release Notes:",
+		"  First paragraph.",
+		"  ",
+		"  Version: 2.0 adds dark mode",
+		"  Publisher: someone else",
+		"",
+		"  An indented line after an empty line still belongs to the notes.",
+		"Publisher: Example Ltd",
+	}, "\n")
+	got := parseWingetShow(raw)
+
+	if got.Version != "1.0" || got.Publisher != "Example Ltd" {
+		t.Errorf("version, publisher = (%q, %q), want (1.0, Example Ltd): a notes line was read as a field", got.Version, got.Publisher)
+	}
+	want := "First paragraph.\n\nVersion: 2.0 adds dark mode\nPublisher: someone else\n\nAn indented line after an empty line still belongs to the notes."
+	if got.ReleaseNotes != want {
+		t.Errorf("ReleaseNotes = %q, want %q", got.ReleaseNotes, want)
+	}
+}
+
+// Every vendored label for the Installer heading must open the section, and
+// every vendored label for the installer type must be read inside it, with an
+// ASCII or a full-width colon.
+func TestParseWingetShowInstallerSectionEveryLocale(t *testing.T) {
+	var sections, types []string
+	for label, field := range wingetShowFieldLookup {
+		switch field {
+		case "Installer":
+			sections = append(sections, label)
+		case "InstallerType":
+			types = append(types, label)
+		}
+	}
+	if len(sections) < 2 || len(types) < 2 {
+		t.Fatalf("vendored labels: %d Installer headings, %d installer types", len(sections), len(types))
+	}
+	for _, section := range sections {
+		for _, typ := range types {
+			for _, colon := range []string{":", "："} {
+				raw := "Found Example [Example.App]\n" + section + colon + "\n  " + typ + colon + " portable\n"
+				if got := parseWingetShow(raw); got.InstallerType != "portable" {
+					t.Errorf("heading %q, label %q, colon %q: InstallerType = %q, want portable", section, typ, colon, got.InstallerType)
+				}
+			}
+		}
+	}
+}
+
 func TestParseWingetShowLocalized(t *testing.T) {
 	t.Run("de-DE", func(t *testing.T) {
 		raw := strings.Join([]string{
@@ -685,25 +774,30 @@ func TestParseWingetShowLocalized(t *testing.T) {
 			"Version: 138.0.1",
 			"Herausgeber: Mozilla",
 			"Herausgeber-URL: https://www.mozilla.org",
+			"Moniker: firefox",
 			"Beschreibung: Schneller Browser.",
 			"Startseite: https://www.mozilla.org/firefox/",
 			"Lizenz: MPL-2.0",
 			"Versionshinweise:",
 			"  Fehler behoben.",
+			"  ",
+			"  Leistung verbessert.",
 			"URL der Versionshinweise: https://www.mozilla.org/firefox/releases/",
-			"Freigabedatum: 2026-03-20",
 			"Markierungen:",
 			"  browser",
-			"Installertyp: wix",
-			"Installer-URL: https://download.mozilla.org/?product=firefox-latest",
-			"Moniker: firefox",
+			"Installationsprogramm:",
+			"  Installertyp: wix",
+			"  Installer-URL: https://download.mozilla.org/?product=firefox-latest",
+			"  Freigabedatum: 2026-03-20",
 		}, "\r\n")
 		got := parseWingetShow(raw)
 		if got.Name != "Mozilla Firefox" || got.ID != "Mozilla.Firefox" {
 			t.Fatalf("header = (%q, %q), want (Mozilla Firefox, Mozilla.Firefox)", got.Name, got.ID)
 		}
 		if got.Version != "138.0.1" || got.Publisher != "Mozilla" || got.Homepage != "https://www.mozilla.org/firefox/" ||
-			got.ReleaseNotes != "Fehler behoben." || got.InstallerType != "wix" || got.ReleaseDate != "2026-03-20" {
+			got.ReleaseNotes != "Fehler behoben.\n\nLeistung verbessert." || got.Tags != "browser" || got.Moniker != "firefox" ||
+			got.InstallerType != "wix" || got.ReleaseDate != "2026-03-20" ||
+			got.InstallerURL != "https://download.mozilla.org/?product=firefox-latest" {
 			t.Fatalf("de-DE parseWingetShow() = %+v", got)
 		}
 	})
@@ -716,14 +810,16 @@ func TestParseWingetShowLocalized(t *testing.T) {
 			"ホーム ページ： https://www.mozilla.org/firefox/",
 			"リリース ノート：",
 			"  安定性を向上。",
-			"インストーラーの種類： portable",
+			"インストーラー：",
+			"  インストーラーの種類： portable",
+			"  リリース日： 2026-03-20",
 		}, "\n")
 		got := parseWingetShow(raw)
 		if got.Name != "Mozilla Firefox" || got.ID != "Mozilla.Firefox" {
 			t.Fatalf("header = (%q, %q), want (Mozilla Firefox, Mozilla.Firefox)", got.Name, got.ID)
 		}
 		if got.Version != "138.0.1" || got.Publisher != "Mozilla" || got.Homepage != "https://www.mozilla.org/firefox/" ||
-			got.ReleaseNotes != "安定性を向上。" || got.InstallerType != "portable" {
+			got.ReleaseNotes != "安定性を向上。" || got.InstallerType != "portable" || got.ReleaseDate != "2026-03-20" {
 			t.Fatalf("ja-JP parseWingetShow() = %+v", got)
 		}
 	})
