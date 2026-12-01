@@ -78,7 +78,11 @@ func sendToastWindows(title, body string) {
 		return
 	}
 	configureToastScriptHost(cmd)
-	_ = cmd.Start()
+	if err := cmd.Start(); err == nil {
+		// Reap the fire-and-forget PowerShell process asynchronously so
+		// long-running TUI sessions don't leak a process handle per toast.
+		go func() { _ = cmd.Wait() }()
+	}
 }
 
 // toastPowerShellHostArgs returns the PowerShell args used for both the

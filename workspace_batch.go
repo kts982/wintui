@@ -550,12 +550,18 @@ func (s workspaceScreen) finishBatch() (screen, tea.Cmd) {
 		_, _ = historyRecordFn(buildTUIHistoryRecord(s.modal.items, historyTriggerTUI, s.selectedVersions))
 	}
 
-	notifyBatchFinish(s.modal.items)
+	// Dispatch the batch-finish toast off the Update goroutine: first-time
+	// shortcut creation compiles C# via PowerShell and sleeps 1.5 s to let
+	// Action Center index the AUMID.
+	toastItems := append([]batchItem(nil), s.modal.items...)
+	cmds := []tea.Cmd{func() tea.Msg {
+		notifyBatchFinish(toastItems)
+		return nil
+	}}
 
 	// Emit incremental lookups for each successful item, using s.ctx so they
 	// are cancelled if the user does a manual refresh (resetAndReload).
 	ctx := s.ctx
-	var cmds []tea.Cmd
 	for _, bi := range s.modal.items {
 		if bi.status == batchDone {
 			pkg := bi.item.pkg

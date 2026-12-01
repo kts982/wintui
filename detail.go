@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
@@ -37,10 +38,36 @@ type detailVersionSelectedMsg struct {
 	version string
 }
 
-// fetchDetail returns a Cmd that fetches package details async.
-func fetchDetail(pkg Package, version string) tea.Cmd {
+const detailFetchTimeout = 30 * time.Second
+
+// detailFetchResult decides what a finished detail fetch reports. A fetch the
+// panel cancelled itself (closed, or replaced by a newer request) reports
+// nothing: its error would otherwise land on the newer request for the same
+// package and version. A timeout is named as one, because runWingetCtx
+// reports every context error as "cancelled". It must run before cancel().
+func detailFetchResult(ctx context.Context, err error) (deliver bool, _ error) {
+	if err == nil {
+		return true, nil
+	}
+	switch ctx.Err() {
+	case context.Canceled:
+		return false, nil
+	case context.DeadlineExceeded:
+		return true, fmt.Errorf("winget did not answer within %d seconds", int(detailFetchTimeout.Seconds()))
+	}
+	return true, err
+}
+
+// fetchDetailCtx returns a Cmd that fetches package details async using ctx,
+// calling cancel when the request finishes so timeout timers never leak.
+func fetchDetailCtx(ctx context.Context, cancel context.CancelFunc, pkg Package, version string) tea.Cmd {
 	return func() tea.Msg {
-		d, err := showPackage(pkg, version)
+		defer cancel()
+		d, err := showPackageCtx(ctx, pkg, version)
+		deliver, err := detailFetchResult(ctx, err)
+		if !deliver {
+			return nil
+		}
 		return packageDetailMsg{
 			pkgID:   pkg.ID,
 			source:  pkg.Source,
@@ -51,9 +78,14 @@ func fetchDetail(pkg Package, version string) tea.Cmd {
 	}
 }
 
-func fetchVersions(pkg Package) tea.Cmd {
+func fetchVersionsCtx(ctx context.Context, cancel context.CancelFunc, pkg Package) tea.Cmd {
 	return func() tea.Msg {
-		versions, err := showPackageVersionsCtx(context.Background(), pkg)
+		defer cancel()
+		versions, err := showPackageVersionsCtx(ctx, pkg)
+		deliver, err := detailFetchResult(ctx, err)
+		if !deliver {
+			return nil
+		}
 		return packageVersionsMsg{pkgID: pkg.ID, source: pkg.Source, versions: versions, err: err}
 	}
 }
@@ -99,6 +131,20 @@ type detailPanel struct {
 	overrideSaved    bool
 	overrideDeleted  bool
 	overrideErrMsg   string
+
+	fetchCancel    context.CancelFunc
+	versionsCancel context.CancelFunc
+}
+
+func (p *detailPanel) cancelFetches() {
+	if p.fetchCancel != nil {
+		p.fetchCancel()
+		p.fetchCancel = nil
+	}
+	if p.versionsCancel != nil {
+		p.versionsCancel()
+		p.versionsCancel = nil
+	}
 }
 
 func newDetailPanel() detailPanel {
@@ -116,6 +162,7 @@ func (p detailPanel) applyTheme() detailPanel {
 }
 
 func (p detailPanel) showWithVersion(pkg Package, selectedVersion string, allowVersionSelect bool) (detailPanel, tea.Cmd) {
+	p.cancelFetches()
 	samePackage := p.pkgID == pkg.ID && p.source == pkg.Source
 
 	p.state = detailLoading
@@ -156,9 +203,12 @@ func (p detailPanel) showWithVersion(pkg Package, selectedVersion string, allowV
 	p.overrideSaved = false
 	p.overrideDeleted = false
 
+	ctx, cancel := context.WithTimeout(context.Background(), detailFetchTimeout)
+	p.fetchCancel = cancel
+
 	cmds := []tea.Cmd{
 		p.spinner.Tick,
-		fetchDetail(Package{ID: p.pkgID, Source: p.source, idTruncated: p.idTruncated}, p.targetVersion()),
+		fetchDetailCtx(ctx, cancel, Package{ID: p.pkgID, Source: p.source, idTruncated: p.idTruncated}, p.targetVersion()),
 	}
 	return p, tea.Batch(cmds...)
 }
@@ -281,6 +331,10 @@ func (p detailPanel) update(msg tea.Msg) (detailPanel, tea.Cmd, bool) {
 	case tea.KeyPressMsg:
 		if p.versionsLoading {
 			if msg.String() == "esc" {
+				if p.versionsCancel != nil {
+					p.versionsCancel()
+					p.versionsCancel = nil
+				}
 				p.versionsLoading = false
 				return p, nil, true
 			}
@@ -344,6 +398,7 @@ func (p detailPanel) update(msg tea.Msg) (detailPanel, tea.Cmd, bool) {
 
 		switch msg.String() {
 		case "esc", "left", "h":
+			p.cancelFetches()
 			p.state = detailHidden
 			return p, nil, true
 		case "up", "k":
@@ -385,8 +440,13 @@ func (p detailPanel) update(msg tea.Msg) (detailPanel, tea.Cmd, bool) {
 					p.selectingVersion = true
 					return p, nil, true
 				}
+				if p.versionsCancel != nil {
+					p.versionsCancel()
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), detailFetchTimeout)
+				p.versionsCancel = cancel
 				p.versionsLoading = true
-				return p, tea.Batch(p.spinner.Tick, fetchVersions(Package{ID: p.pkgID, Source: p.source, idTruncated: p.idTruncated})), true
+				return p, tea.Batch(p.spinner.Tick, fetchVersionsCtx(ctx, cancel, Package{ID: p.pkgID, Source: p.source, idTruncated: p.idTruncated})), true
 			}
 		case "c":
 			if p.state == detailReady && p.allowVersionSelect && p.selectedVersion != "" {

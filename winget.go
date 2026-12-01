@@ -251,10 +251,6 @@ func shouldRetryUninstallWithoutPurge(err error, output string) bool {
 	return false
 }
 
-func showPackage(pkg Package, version string) (PackageDetail, error) {
-	return showPackageCtx(context.Background(), pkg, version)
-}
-
 func showPackageCtx(ctx context.Context, pkg Package, version string) (PackageDetail, error) {
 	resolved, err := resolveTruncatedPackage(ctx, pkg)
 	if err != nil {

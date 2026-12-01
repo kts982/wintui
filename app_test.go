@@ -210,3 +210,102 @@ func TestQuitViewKeepsScreenMode(t *testing.T) {
 		t.Errorf("quit view KeyboardEnhancements = %+v, want %+v", quit.KeyboardEnhancements, running.KeyboardEnhancements)
 	}
 }
+
+func TestTabHitTestMatchesRenderedBoxedTabs(t *testing.T) {
+	ws := newWorkspaceScreen()
+	ws.items = []workspaceItem{
+		{pkg: Package{ID: "A.Pkg", Available: "2.0"}, upgradeable: true},
+		{pkg: Package{ID: "B.Pkg", Available: "3.0"}, upgradeable: true},
+	}
+	a := newApp(nil)
+	a.width = 140
+	a.height = 40
+	a.screens[screenWorkspace] = ws
+
+	// Left margin column 0 is outside all tabs.
+	if got := a.tabHitTest(0); got != -1 {
+		t.Errorf("tabHitTest(0) = %d, want -1", got)
+	}
+
+	// Verify every tab's left, middle, and right rendered columns hit that tab.
+	x := 1
+	for i := range tabs {
+		w := len([]rune(stripANSI(strings.Split(a.tabBoxStyle(i).Render(a.tabLabel(i)), "\n")[0])))
+		for _, probe := range []int{x, x + w/2, x + w - 1} {
+			if got := a.tabHitTest(probe); got != i {
+				t.Errorf("tab %d (%q): tabHitTest(%d) = %d, want %d (span [%d,%d))",
+					i, a.tabLabel(i), probe, got, i, x, x+w)
+			}
+		}
+		x += w
+	}
+	if got := a.tabHitTest(x); got != -1 {
+		t.Errorf("tabHitTest(past last tab %d) = %d, want -1", x, got)
+	}
+
+	// Clicking any of the 3 boxed tab rows (top border, label, bottom border) switches tabs.
+	tabTop := strings.Count(a.renderLogo(), "\n")
+	tabHeight := strings.Count(a.renderTabBar(), "\n")
+	if tabHeight != 3 {
+		t.Fatalf("expected 3-row boxed tab bar, got %d", tabHeight)
+	}
+	// Column inside the last tab (Settings).
+	lastTabX := x - 2
+	for rowOffset := range tabHeight {
+		a.activeTab = 0
+		model, _ := a.Update(tea.MouseClickMsg{
+			X:      lastTabX,
+			Y:      tabTop + rowOffset,
+			Button: tea.MouseLeft,
+		})
+		got := model.(app)
+		if got.activeTab != len(tabs)-1 {
+			t.Errorf("click on tab row +%d (Y=%d, X=%d): activeTab = %d, want %d",
+				rowOffset, tabTop+rowOffset, lastTabX, got.activeTab, len(tabs)-1)
+		}
+	}
+}
+
+func TestLogoTickStopsInCompactModeAndRestartsOnExpand(t *testing.T) {
+	a := newApp(nil)
+	// Compact dimensions (80x24): logoTickMsg stops the animation loop.
+	a.logoTickRunning = true
+	model, cmd := a.Update(logoTickMsg{})
+	a = model.(app)
+	if cmd != nil {
+		t.Fatal("expected nil cmd for logoTickMsg in compact header mode")
+	}
+	if a.logoTickRunning {
+		t.Fatal("expected logoTickRunning=false after stopping in compact mode")
+	}
+
+	// Expanding to full header restarts the ticker once.
+	model, cmd = a.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	a = model.(app)
+	if !a.logoTickRunning {
+		t.Fatal("expected logoTickRunning=true after expanding to full header")
+	}
+	if cmd == nil {
+		t.Fatal("expected non-nil cmd to start logo ticker on expand")
+	}
+
+	// A second resize while the ticker runs must not start another one (two
+	// tick chains would run the animation at double speed).
+	model, cmd = a.Update(tea.WindowSizeMsg{Width: 150, Height: 45})
+	a = model.(app)
+	if !a.logoTickRunning {
+		t.Fatal("expected logoTickRunning to stay true across a resize in full header mode")
+	}
+	if cmd != nil {
+		t.Fatal("expected no new ticker from a resize while one is already running")
+	}
+
+	// In full header mode every tick schedules the next one.
+	for range 5 {
+		model, cmd = a.Update(logoTickMsg{})
+		a = model.(app)
+		if cmd == nil {
+			t.Fatal("expected logoTickMsg to reschedule in full header mode")
+		}
+	}
+}

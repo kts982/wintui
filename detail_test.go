@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 )
@@ -940,4 +943,39 @@ func TestDetailHelpKeysIncludeIgnoreForUpgradeable(t *testing.T) {
 	if !found {
 		t.Fatalf("helpKeys() should include ignore binding for upgradeable, got %#v", got)
 	}
+}
+
+func TestDetailFetchResult(t *testing.T) {
+	failed := errors.New("cancelled")
+
+	t.Run("success is always delivered", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if deliver, err := detailFetchResult(ctx, nil); !deliver || err != nil {
+			t.Fatalf("detailFetchResult = (%v, %v), want (true, nil)", deliver, err)
+		}
+	})
+
+	t.Run("a fetch the panel cancelled reports nothing", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if deliver, _ := detailFetchResult(ctx, failed); deliver {
+			t.Fatal("a cancelled fetch must not deliver its error to the panel")
+		}
+	})
+
+	t.Run("a timeout is named as one", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+		defer cancel()
+		deliver, err := detailFetchResult(ctx, failed)
+		if !deliver || err == nil || !strings.Contains(err.Error(), "did not answer within") {
+			t.Fatalf("detailFetchResult = (%v, %v), want a delivered timeout error", deliver, err)
+		}
+	})
+
+	t.Run("a winget failure passes through", func(t *testing.T) {
+		if deliver, err := detailFetchResult(context.Background(), failed); !deliver || err != failed {
+			t.Fatalf("detailFetchResult = (%v, %v), want (true, %v)", deliver, err, failed)
+		}
+	})
 }

@@ -148,17 +148,18 @@ type startRetryMsg struct {
 }
 
 type app struct {
-	activeTab    int
-	screens      map[screenID]screen
-	help         help.Model
-	width        int
-	height       int
-	quitting     bool
-	showFullHelp bool
-	logoRows     []logoRow
-	logoSpring   harmonica.Spring
-	logoTime     float64 // accumulated time for wave target
-	retryReq     *retryRequest
+	activeTab       int
+	screens         map[screenID]screen
+	help            help.Model
+	width           int
+	height          int
+	quitting        bool
+	showFullHelp    bool
+	logoRows        []logoRow
+	logoSpring      harmonica.Spring
+	logoTime        float64 // accumulated time for wave target
+	logoTickRunning bool
+	retryReq        *retryRequest
 	// bgIsDark mirrors the detected terminal background. Default true
 	// because the overwhelming majority of terminals are dark and our
 	// theme assumes dark on first frame. Updated when a
@@ -233,12 +234,14 @@ func logoTick() tea.Cmd {
 func (a app) Init() tea.Cmd {
 	cmds := []tea.Cmd{
 		a.wrapScreenCmd(a.currentScreenID(), a.activeScreen().init()),
-		logoTick(),
 		// tea.RequestBackgroundColor is itself a tea.Cmd (signature
 		// func() tea.Msg), so reference it without parens. The reply
 		// arrives asynchronously; the first frames render with the
 		// assumed-dark default until it lands.
 		tea.RequestBackgroundColor,
+	}
+	if !a.useCompactHeader() {
+		cmds = append(cmds, logoTick())
 	}
 	if a.retryReq != nil {
 		req := *a.retryReq
@@ -252,6 +255,11 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
 		a.height = msg.Height
+		if !a.useCompactHeader() && !a.logoTickRunning {
+			a.logoTickRunning = true
+			next, screenCmd := a.updateScreen(a.currentScreenID(), msg)
+			return next, tea.Batch(screenCmd, logoTick())
+		}
 
 	case tea.KeyPressMsg:
 		blockGlobalShortcuts := false
@@ -303,9 +311,10 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				blocked = true
 			}
 			if !blocked {
-				// Check if click is on the tab bar row
-				tabRow := lipgloss.Height(a.renderLogo()) // row right after logo
-				if msg.Y == tabRow {
+				// Check if click falls within the boxed tab bar rows.
+				tabTop := strings.Count(a.renderLogo(), "\n")
+				tabHeight := strings.Count(a.renderTabBar(), "\n")
+				if msg.Y >= tabTop && msg.Y < tabTop+tabHeight {
 					if idx := a.tabHitTest(msg.X); idx >= 0 {
 						return a.switchTab(idx)
 					}
@@ -319,6 +328,11 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a.updateScreen(a.currentScreenID(), msg)
 
 	case logoTickMsg:
+		if a.useCompactHeader() {
+			a.logoTickRunning = false
+			return a, nil
+		}
+		a.logoTickRunning = true
 		n := float64(len(logoGradient))
 		a.logoTime += 0.05
 		for i := range a.logoRows {
@@ -543,23 +557,31 @@ func (a app) renderLogo() string {
 // tabBoxActive/tabBoxInactive live in theme.go alongside the rest of
 // the cached styles so the theme rebuild path owns the entire cache.
 
-func (a app) renderTabBar() string {
-	var parts []string
-	for i, t := range tabs {
-		label := fmt.Sprintf("%d %s", i+1, t.label)
-		// Add upgrade count badge to Packages tab.
-		if t.id == screenWorkspace {
-			if ws, ok := a.screens[screenWorkspace].(workspaceScreen); ok {
-				if n := ws.upgradeCount(); n > 0 {
-					label += fmt.Sprintf(" (%d↑)", n)
-				}
+func (a app) tabLabel(i int) string {
+	t := tabs[i]
+	label := fmt.Sprintf("%d %s", i+1, t.label)
+	// Add upgrade count badge to Packages tab.
+	if t.id == screenWorkspace {
+		if ws, ok := a.screens[screenWorkspace].(workspaceScreen); ok {
+			if n := ws.upgradeCount(); n > 0 {
+				label += fmt.Sprintf(" (%d↑)", n)
 			}
 		}
-		if i == a.activeTab {
-			parts = append(parts, tabBoxActive.Render(label))
-		} else {
-			parts = append(parts, tabBoxInactive.Render(label))
-		}
+	}
+	return label
+}
+
+func (a app) tabBoxStyle(i int) lipgloss.Style {
+	if i == a.activeTab {
+		return tabBoxActive
+	}
+	return tabBoxInactive
+}
+
+func (a app) renderTabBar() string {
+	parts := make([]string, len(tabs))
+	for i := range tabs {
+		parts[i] = a.tabBoxStyle(i).Render(a.tabLabel(i))
 	}
 	bar := lipgloss.JoinHorizontal(lipgloss.Bottom, parts...)
 	return lipgloss.NewStyle().PaddingLeft(1).Render(bar) + "\n"
@@ -567,21 +589,13 @@ func (a app) renderTabBar() string {
 
 // tabHitTest returns the tab index at x position, or -1.
 func (a app) tabHitTest(x int) int {
-	pos := 2 // leading indent
-	for i, t := range tabs {
-		label := fmt.Sprintf("%d %s", i+1, t.label)
-		if t.id == screenWorkspace {
-			if ws, ok := a.screens[screenWorkspace].(workspaceScreen); ok {
-				if n := ws.upgradeCount(); n > 0 {
-					label += fmt.Sprintf(" (%d↑)", n)
-				}
-			}
-		}
-		tabWidth := len([]rune(label))
+	pos := 1 // matches renderTabBar's PaddingLeft(1)
+	for i := range tabs {
+		tabWidth := lipgloss.Width(a.tabBoxStyle(i).Render(a.tabLabel(i)))
 		if x >= pos && x < pos+tabWidth {
 			return i
 		}
-		pos += tabWidth + 3 // " │ " separator
+		pos += tabWidth
 	}
 	return -1
 }
