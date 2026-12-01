@@ -235,10 +235,20 @@ function Write-Log([string]$Message) {
 Write-Log ("handoff start parent={0}" -f $ParentPid)
 
 if ($ParentPid -gt 0) {
-  try {
-    Wait-Process -Id $ParentPid -Timeout 120 -ErrorAction Stop
-  } catch {
-    Write-Log ("wait for parent failed: {0}" -f $_.Exception.Message)
+  $parentProc = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+  if ($null -eq $parentProc) {
+    Write-Log "parent already exited"
+  } else {
+    try {
+      Wait-Process -Id $ParentPid -Timeout 120 -ErrorAction Stop
+    } catch {
+      if ($null -eq (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) {
+        Write-Log "parent already exited"
+      } else {
+        Write-Log ("wait for parent timed out or failed: {0}" -f $_.Exception.Message)
+        exit 1
+      }
+    }
   }
 }
 

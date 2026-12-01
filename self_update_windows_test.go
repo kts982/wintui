@@ -412,7 +412,9 @@ func TestRenderSelfUpdateScriptIncludesExpectedCommands(t *testing.T) {
 
 	script := renderSelfUpdateScript(42, `C:\Users\ktsio\AppData\Local\Microsoft\WindowsApps\winget.exe`, selfUpgradeCommandArgs("winget", "2.2.0"))
 	for _, want := range []string{
+		"Get-Process -Id $ParentPid -ErrorAction SilentlyContinue",
 		"Wait-Process -Id $ParentPid -Timeout 120",
+		"parent already exited",
 		"$WingetExe = '",
 		"& $WingetExe @WingetArgs",
 		"'kts982.WinTUI'",

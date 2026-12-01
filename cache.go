@@ -189,7 +189,7 @@ func (c *packageCache) saveToDiskLocked() {
 
 // loadFromDisk reads the disk cache. Returns ok=false if missing, corrupt, or expired.
 func (c *packageCache) loadFromDisk() (installed []Package, upgradeable []Package, savedAt time.Time, ok bool) {
-	b, err := os.ReadFile(diskCachePath())
+	b, err := readFileWithRetry(diskCachePath())
 	if err != nil {
 		return nil, nil, time.Time{}, false
 	}
