@@ -130,6 +130,9 @@ func (m *elevationManager) startHelper(ctx context.Context) error {
 	var conn net.Conn
 	select {
 	case a := <-acceptCh:
+		// Only one helper connection is ever accepted per launch; close the
+		// listener immediately on both error and success.
+		m.closeListener(ln)
 		if a.err != nil {
 			return a.err
 		}
@@ -149,7 +152,6 @@ func (m *elevationManager) startHelper(ctx context.Context) error {
 	id, err := helperIdentityHandshake(conn, reader, token)
 	if err != nil {
 		conn.Close()
-		m.closeListener(ln)
 		return fmt.Errorf("elevated helper identity check failed: %w", err)
 	}
 

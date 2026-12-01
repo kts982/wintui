@@ -215,3 +215,52 @@ func TestHelperDyingMidRunIsRememberedForTheBatch(t *testing.T) {
 		t.Fatalf("helper launches = %d, want 1", n)
 	}
 }
+
+func TestStartHelperClosesListenerAfterAcceptAndOnError(t *testing.T) {
+	t.Run("closes listener after successful accept", func(t *testing.T) {
+		pinPredictedSeparateAccount(t, false)
+		origTimeout := helperAcceptTimeout
+		t.Cleanup(func() { helperAcceptTimeout = origTimeout })
+		helperAcceptTimeout = time.Second
+
+		listener := newFakePipeListener()
+		stubHelperStart(t, func() (net.Listener, error) { return listener, nil })
+		serverConn, clientConn := net.Pipe()
+		listener.acceptCh <- serverConn
+		t.Cleanup(func() { clientConn.Close() })
+
+		go func() {
+			reader := bufio.NewReader(clientConn)
+			_ = answerIdentity(reader, clientConn, selfSIDForTest())
+		}()
+
+		m := &elevationManager{}
+		if err := m.ensureHelper(context.Background()); err != nil {
+			t.Fatalf("ensureHelper: %v", err)
+		}
+		t.Cleanup(func() { m.shutdown() })
+
+		select {
+		case <-listener.closeCh:
+		default:
+			t.Fatal("listener was not closed immediately after accepting the single helper connection")
+		}
+	})
+
+	t.Run("closes listener on accept error", func(t *testing.T) {
+		listener := newFakePipeListener()
+		listener.Close() // forces Accept() to return net.ErrClosed
+		stubHelperStart(t, func() (net.Listener, error) { return listener, nil })
+
+		m := &elevationManager{}
+		if err := m.ensureHelper(context.Background()); err == nil {
+			t.Fatal("ensureHelper = nil, want accept error")
+		}
+		m.mu.Lock()
+		ln := m.ln
+		m.mu.Unlock()
+		if ln != nil {
+			t.Fatal("m.ln was not cleared after accept error")
+		}
+	})
+}
