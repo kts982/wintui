@@ -346,18 +346,32 @@ func (s historyScreen) renderBatchList(width, height int) string {
 		rows = append(rows, s.renderBatchRow(s.env.Records[recIdx], vi == s.cursor, panelWidth-4))
 	}
 
-	// cursorLine is the cursor row's offset within the panel: top border + rows.
-	panel := renderTitledPanel("Batches", strings.Join(rows, "\n"), panelWidth, len(rows), accent)
-	lines := strings.Split(panel, "\n")
-	cursorLine := s.cursor + 1
+	return renderHistoryListPanel("Batches", rows, s.cursor, panelWidth, height)
+}
 
-	start, end := scrollWindow(cursorLine, len(lines), height)
-	visible := append([]string(nil), lines[start:end]...)
-	blankLine := strings.Repeat(" ", panelWidth)
-	for len(visible) < height {
-		visible = append(visible, blankLine)
+// renderHistoryListPanel draws rows in a titled panel that is exactly height
+// lines and always closed. When the rows do not all fit, the frame stays in
+// place and the rows scroll inside it, keeping the cursor row in view (the
+// Packages tab does the same). A list that fits keeps its natural height,
+// with blank lines below it.
+func renderHistoryListPanel(title string, rows []string, cursor, panelWidth, height int) string {
+	innerH := len(rows)
+	if innerH+2 > height {
+		innerH = max(height-2, 1) // minus top and bottom border
 	}
-	return strings.Join(visible, "\n")
+	start, end := scrollWindow(cursor, len(rows), innerH)
+
+	panel := renderTitledPanel(title, strings.Join(rows[start:end], "\n"), panelWidth, innerH, accent)
+	lines := strings.Split(panel, "\n")
+	if len(lines) > height {
+		// Fewer than three lines to draw in: the frame cannot close.
+		lines = lines[:height]
+	}
+	blankLine := strings.Repeat(" ", panelWidth)
+	for len(lines) < height {
+		lines = append(lines, blankLine)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (s historyScreen) renderBatchRow(r historyRecord, focused bool, innerW int) string {
@@ -524,17 +538,7 @@ func (s historyScreen) renderItemList(batch historyRecord, width, height int) st
 		rows = append(rows, s.renderItemRow(batch.Items[itemIdx], vi == s.itemCursor, panelWidth-4))
 	}
 
-	panel := renderTitledPanel(pluralize(len(s.visibleItems), "Package"), strings.Join(rows, "\n"), panelWidth, len(rows), accent)
-	lines := strings.Split(panel, "\n")
-	cursorLine := s.itemCursor + 1
-
-	start, end := scrollWindow(cursorLine, len(lines), height)
-	visible := append([]string(nil), lines[start:end]...)
-	blankLine := strings.Repeat(" ", panelWidth)
-	for len(visible) < height {
-		visible = append(visible, blankLine)
-	}
-	return strings.Join(visible, "\n")
+	return renderHistoryListPanel(pluralize(len(s.visibleItems), "Package"), rows, s.itemCursor, panelWidth, height)
 }
 
 func (s historyScreen) renderItemRow(it historyItem, focused bool, innerW int) string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -378,5 +379,114 @@ func TestSwitchTabSendsFocusToExistingScreen(t *testing.T) {
 	}
 	if cmd == nil {
 		t.Error("switching to an existing history screen should batch a focus reload cmd")
+	}
+}
+
+// ── List frame ────────────────────────────────────────────────────────
+
+// historyLongEnv builds n one-package batches, oldest first, each with a
+// package name that appears nowhere else.
+func historyLongEnv(n int) historyEnvelope {
+	base := time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC)
+	env := historyEnvelope{Version: historyEnvelopeVersion}
+	for i := range n {
+		name := fmt.Sprintf("Pkg%02d", i)
+		env.Records = append(env.Records, historyRecord{
+			ID: "b-" + name, Timestamp: base.Add(time.Duration(i) * time.Hour),
+			Trigger: historyTriggerTUI, Action: historyActionUpgrade,
+			Items: []historyItem{
+				{ID: "Vendor." + name, Name: name, Action: historyActionUpgrade, FromVersion: "1.0", ToVersion: "2.0", Status: historyStatusOK},
+			},
+			Summary: historySummary{Total: 1, OK: 1},
+		})
+	}
+	return env
+}
+
+// assertClosedHistoryFrame checks a list that is longer than its window: the
+// output is exactly height lines, opens with the top border, ends with the
+// bottom border, and shows the focused row.
+func assertClosedHistoryFrame(t *testing.T, out string, height int, focused string) {
+	t.Helper()
+	lines := strings.Split(stripANSI(out), "\n")
+	if len(lines) != height {
+		t.Fatalf("height %d, focused %s: got %d lines", height, focused, len(lines))
+	}
+	if !strings.HasPrefix(lines[0], "╭") {
+		t.Errorf("height %d, focused %s: first line is not the top border: %q", height, focused, lines[0])
+	}
+	if !strings.HasPrefix(lines[height-1], "╰") {
+		t.Errorf("height %d, focused %s: last line is not the bottom border: %q", height, focused, lines[height-1])
+	}
+	shown := 0
+	for _, line := range lines[1 : height-1] {
+		if !strings.HasPrefix(line, "│") || !strings.HasSuffix(line, "│") {
+			t.Errorf("height %d, focused %s: row is not inside the frame: %q", height, focused, line)
+		}
+		if strings.Contains(line, focused) {
+			shown++
+		}
+	}
+	if shown != 1 {
+		t.Errorf("height %d: the focused row %s is shown %d times, want once", height, focused, shown)
+	}
+}
+
+// The batch list used to be one tall panel seen through a window, so its
+// bottom border was only on screen with the cursor on the last batches.
+func TestHistoryBatchListFrameClosesAtEveryScrollPosition(t *testing.T) {
+	s := loadedHistoryScreen(t, historyLongEnv(41))
+	for _, height := range []int{3, 5, 12, 21, 30} {
+		for cursor := range s.visible {
+			s.cursor = cursor
+			focused := s.env.Records[s.visible[cursor]].Items[0].Name
+			assertClosedHistoryFrame(t, s.renderBatchList(70, height), height, focused)
+		}
+	}
+}
+
+func TestHistoryItemListFrameClosesAtEveryScrollPosition(t *testing.T) {
+	batch := historyRecord{
+		ID: "b-big", Timestamp: time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC),
+		Trigger: historyTriggerCLIAuto, Action: historyActionUpgrade,
+	}
+	for i := range 30 {
+		name := fmt.Sprintf("Item%02d", i)
+		batch.Items = append(batch.Items, historyItem{
+			ID: "Vendor." + name, Name: name, Action: historyActionUpgrade, FromVersion: "1.0", ToVersion: "2.0", Status: historyStatusOK,
+		})
+	}
+	batch.Summary = historySummary{Total: 30, OK: 30}
+
+	s := loadedHistoryScreen(t, historyEnvelope{Version: historyEnvelopeVersion, Records: []historyRecord{batch}})
+	s, _ = updateExpectingHistory(t, s, keyMsg("enter"))
+	drilled, ok := s.drilledBatch()
+	if !ok || len(s.visibleItems) != 30 {
+		t.Fatalf("drill-down: ok=%v items=%d, want 30 items", ok, len(s.visibleItems))
+	}
+	for _, height := range []int{3, 8, 17} {
+		for cursor := range s.visibleItems {
+			s.itemCursor = cursor
+			focused := drilled.Items[s.visibleItems[cursor]].Name
+			assertClosedHistoryFrame(t, s.renderItemList(drilled, 70, height), height, focused)
+		}
+	}
+}
+
+// A list that fits keeps its own height: the frame hugs the rows and the
+// rest of the column is blank.
+func TestHistoryBatchListShortListKeepsItsHeight(t *testing.T) {
+	s := loadedHistoryScreen(t, historyTestEnv()) // three batches
+	lines := strings.Split(stripANSI(s.renderBatchList(70, 20)), "\n")
+	if len(lines) != 20 {
+		t.Fatalf("got %d lines, want 20", len(lines))
+	}
+	if !strings.HasPrefix(lines[0], "╭") || !strings.HasPrefix(lines[4], "╰") {
+		t.Errorf("frame = %q … %q, want the three rows framed by lines 0 and 4", lines[0], lines[4])
+	}
+	for i, line := range lines[5:] {
+		if strings.TrimSpace(line) != "" {
+			t.Errorf("line %d below the frame is not blank: %q", i+5, line)
+		}
 	}
 }
