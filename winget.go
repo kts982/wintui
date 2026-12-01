@@ -724,6 +724,38 @@ func appendVersionArg(args []string, version string) []string {
 	return append(args, "--version", version)
 }
 
+func parseWingetShowHeader(line string) (name, id string, ok bool) {
+	trimmed := strings.TrimSpace(line)
+	for _, word := range wingetFoundWords {
+		rest, matched := strings.CutPrefix(trimmed, word)
+		if !matched || rest == "" {
+			continue
+		}
+		if rest[0] != ' ' && !strings.HasPrefix(rest, "\u3000") {
+			continue
+		}
+		lb := strings.LastIndex(rest, "[")
+		rb := strings.LastIndex(rest, "]")
+		if lb >= 0 && rb > lb {
+			return strings.TrimSpace(rest[:lb]), strings.TrimSpace(rest[lb+1 : rb]), true
+		}
+	}
+	return "", "", false
+}
+
+func splitWingetShowKeyValue(line string) (key, val string, ok bool) {
+	asciiIdx := strings.IndexByte(line, ':')
+	fullIdx := strings.Index(line, "：")
+	switch {
+	case asciiIdx < 0 && fullIdx < 0:
+		return "", "", false
+	case asciiIdx >= 0 && (fullIdx < 0 || asciiIdx < fullIdx):
+		return strings.TrimSpace(line[:asciiIdx]), strings.TrimSpace(line[asciiIdx+1:]), true
+	default:
+		return strings.TrimSpace(line[:fullIdx]), strings.TrimSpace(line[fullIdx+len("："):]), true
+	}
+}
+
 func parseWingetShow(output string) PackageDetail {
 	var d PackageDetail
 
@@ -732,30 +764,22 @@ func parseWingetShow(output string) PackageDetail {
 	output = strings.Join(raw, "")
 	lines := strings.Split(output, "\n")
 
-	// Parse "Found Name [ID]" header
+	// Parse localised "Found Name [ID]" header.
 	for _, line := range lines {
-		if strings.HasPrefix(line, "Found ") {
-			if lb := strings.LastIndex(line, "["); lb > 0 {
-				rb := strings.LastIndex(line, "]")
-				if rb > lb {
-					d.ID = line[lb+1 : rb]
-					d.Name = strings.TrimSpace(line[6:lb])
-				}
-			}
+		if name, id, ok := parseWingetShowHeader(line); ok {
+			d.Name = name
+			d.ID = id
 			break
 		}
 	}
 
-	// Parse key: value pairs, handling multi-line indented values
+	// Parse key: value pairs, handling multi-line indented values and
+	// localised field labels (including full-width colons in CJK locales).
 	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		if !strings.Contains(line, ":") {
+		key, val, ok := splitWingetShowKeyValue(lines[i])
+		if !ok {
 			continue
 		}
-
-		colonIdx := strings.Index(line, ":")
-		key := strings.TrimSpace(line[:colonIdx])
-		val := strings.TrimSpace(line[colonIdx+1:])
 
 		for i+1 < len(lines) && len(lines[i+1]) > 2 && lines[i+1][:2] == "  " {
 			i++
@@ -765,12 +789,13 @@ func parseWingetShow(output string) PackageDetail {
 			val += strings.TrimSpace(lines[i])
 		}
 
-		switch key {
+		field := wingetShowFieldLookup[key]
+		switch field {
 		case "Version":
 			d.Version = val
 		case "Publisher":
 			d.Publisher = val
-		case "Publisher Url":
+		case "PublisherURL":
 			d.PublisherURL = val
 		case "Description":
 			d.Description = val
@@ -780,17 +805,17 @@ func parseWingetShow(output string) PackageDetail {
 			d.License = val
 		case "Copyright":
 			d.Copyright = val
-		case "Release Notes":
+		case "ReleaseNotes":
 			d.ReleaseNotes = val
-		case "Release Notes Url":
+		case "ReleaseNotesURL":
 			d.ReleaseNotesURL = val
-		case "Release Date":
+		case "ReleaseDate":
 			d.ReleaseDate = val
 		case "Tags":
 			d.Tags = val
-		case "Installer Type":
+		case "InstallerType":
 			d.InstallerType = val
-		case "Installer Url":
+		case "InstallerURL":
 			d.InstallerURL = val
 		case "Moniker":
 			d.Moniker = val

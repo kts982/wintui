@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 )
@@ -346,19 +347,15 @@ func subdivideHeaderCells(cells []headerCell) []headerCell {
 				break
 			}
 			tokenStart := col
-			tokenBytes := []rune{}
+			var tokenRunes []rune
 			for i < len(c.text) && c.text[i] != ' ' {
-				r := []rune(c.text[i:])[0]
-				w := runewidth.RuneWidth(r)
-				if w == 0 {
-					w = 0
-				}
-				tokenBytes = append(tokenBytes, r)
-				col += w
-				i += len(string(r))
+				r, size := utf8.DecodeRuneInString(c.text[i:])
+				tokenRunes = append(tokenRunes, r)
+				col += runewidth.RuneWidth(r)
+				i += size
 			}
 			out = append(out, headerCell{
-				text:     string(tokenBytes),
+				text:     string(tokenRunes),
 				startCol: tokenStart,
 				endCol:   col,
 			})

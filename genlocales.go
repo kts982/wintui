@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"go/format"
 	"io"
 	"net/http"
 	"os"
@@ -45,6 +46,26 @@ var headerKeys = map[string]string{
 	"AvailableHeader": "available",
 	"SearchSource":    "source",
 	"SearchMatch":     "match",
+}
+
+// Resource keys winget uses for `winget show` field labels. Verified against
+// src/AppInstallerCLIPackage/Shared/Strings/en-us/winget.resw. Trailing
+// colons/whitespace are stripped when building wingetShowFieldLookup.
+var showFieldKeys = map[string]string{
+	"ShowLabelVersion":              "Version",
+	"ShowLabelPublisher":            "Publisher",
+	"ShowLabelPublisherUrl":         "PublisherURL",
+	"ShowLabelDescription":          "Description",
+	"ShowLabelPackageUrl":           "Homepage",
+	"ShowLabelLicense":              "License",
+	"ShowLabelCopyright":            "Copyright",
+	"ShowLabelReleaseNotes":         "ReleaseNotes",
+	"ShowLabelReleaseNotesUrl":      "ReleaseNotesURL",
+	"ShowLabelInstallerReleaseDate": "ReleaseDate",
+	"ShowLabelTags":                 "Tags",
+	"ShowLabelInstallerType":        "InstallerType",
+	"ShowLabelInstallerUrl":         "InstallerURL",
+	"ShowLabelMoniker":              "Moniker",
 }
 
 // Locales we vendor. en-US lives in src/, the rest live in Localization/.
@@ -113,29 +134,49 @@ type resw struct {
 	} `xml:"data"`
 }
 
-func fetchHeaders(url string) (map[string]string, error) {
+type localeStrings struct {
+	headers    map[string]string
+	showFields map[string]string
+	foundWord  string
+}
+
+func fetchLocaleStrings(url string) (localeStrings, error) {
 	resp, err := http.Get(url)
 	if err != nil {
-		return nil, err
+		return localeStrings{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return localeStrings{}, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return localeStrings{}, err
 	}
 	var r resw
 	if err := xml.Unmarshal(body, &r); err != nil {
-		return nil, fmt.Errorf("parse resw: %w", err)
+		return localeStrings{}, fmt.Errorf("parse resw: %w", err)
 	}
-	out := make(map[string]string)
+	out := localeStrings{
+		headers:    make(map[string]string),
+		showFields: make(map[string]string),
+	}
 	for _, d := range r.Data {
 		if kind, ok := headerKeys[d.Name]; ok {
 			val := strings.TrimSpace(d.Value)
 			if val != "" {
-				out[kind] = val
+				out.headers[kind] = val
+			}
+		}
+		if field, ok := showFieldKeys[d.Name]; ok {
+			val := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(d.Value), ":："))
+			if val != "" {
+				out.showFields[field] = val
+			}
+		}
+		if d.Name == "ReportIdentityFound" {
+			if val := strings.TrimSpace(d.Value); val != "" {
+				out.foundWord = val
 			}
 		}
 	}
@@ -151,20 +192,20 @@ func main() {
 	fmt.Fprintf(os.Stderr, "Generating from microsoft/winget-cli@%s\n", sha)
 
 	type entry struct {
-		locale  string
-		headers map[string]string
+		locale string
+		data   localeStrings
 	}
 	results := make([]entry, 0, len(locales))
 	for _, loc := range locales {
 		url := resourceURL(sha, loc)
 		fmt.Fprintf(os.Stderr, "  fetch %s ... ", loc)
-		headers, err := fetchHeaders(url)
+		ls, err := fetchLocaleStrings(url)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "%d header(s)\n", len(headers))
-		results = append(results, entry{locale: loc, headers: headers})
+		fmt.Fprintf(os.Stderr, "%d header(s), %d show label(s)\n", len(ls.headers), len(ls.showFields))
+		results = append(results, entry{locale: loc, data: ls})
 	}
 
 	var b strings.Builder
@@ -194,7 +235,7 @@ func main() {
 	var entries []lookupEntry
 	seenPerKind := map[string]map[string]struct{}{}
 	for _, r := range results {
-		for kind, text := range r.headers {
+		for kind, text := range r.data.headers {
 			if seenPerKind[kind] == nil {
 				seenPerKind[kind] = map[string]struct{}{}
 			}
@@ -220,6 +261,56 @@ func main() {
 	}
 	fmt.Fprintf(&b, "}\n\n")
 
+	var showEntries []lookupEntry
+	seenShowText := map[string]string{}
+	for _, r := range results {
+		for field, text := range r.data.showFields {
+			if prev, dup := seenShowText[text]; dup {
+				if prev != field {
+					fmt.Fprintf(os.Stderr, "WARNING: show label %q maps to both %s and %s\n", text, prev, field)
+				}
+				continue
+			}
+			seenShowText[text] = field
+			showEntries = append(showEntries, lookupEntry{text: text, kind: field, locale: r.locale})
+		}
+	}
+	sort.Slice(showEntries, func(i, j int) bool {
+		if showEntries[i].kind != showEntries[j].kind {
+			return showEntries[i].kind < showEntries[j].kind
+		}
+		return showEntries[i].text < showEntries[j].text
+	})
+
+	fmt.Fprintf(&b, "// wingetShowFieldLookup maps a localised `winget show` field label\n")
+	fmt.Fprintf(&b, "// (without trailing colon) to its canonical PackageDetail field name.\n")
+	fmt.Fprintf(&b, "var wingetShowFieldLookup = map[string]string{\n")
+	for _, e := range showEntries {
+		fmt.Fprintf(&b, "\t%q: %q, // %s\n", e.text, e.kind, e.locale)
+	}
+	fmt.Fprintf(&b, "}\n\n")
+
+	var foundEntries []lookupEntry
+	seenFound := map[string]struct{}{}
+	for _, r := range results {
+		if r.data.foundWord == "" {
+			continue
+		}
+		if _, dup := seenFound[r.data.foundWord]; dup {
+			continue
+		}
+		seenFound[r.data.foundWord] = struct{}{}
+		foundEntries = append(foundEntries, lookupEntry{text: r.data.foundWord, locale: r.locale})
+	}
+	sort.Slice(foundEntries, func(i, j int) bool { return foundEntries[i].text < foundEntries[j].text })
+	fmt.Fprintf(&b, "// wingetFoundWords lists the localised \"Found\" prefix word used in\n")
+	fmt.Fprintf(&b, "// `winget show` header lines (e.g. \"Found Mozilla Firefox [Mozilla.Firefox]\").\n")
+	fmt.Fprintf(&b, "var wingetFoundWords = []string{\n")
+	for _, e := range foundEntries {
+		fmt.Fprintf(&b, "\t%q, // %s\n", e.text, e.locale)
+	}
+	fmt.Fprintf(&b, "}\n\n")
+
 	fmt.Fprintf(&b, "// wingetLocaleCoverage lists the locales the dictionary was generated\n")
 	fmt.Fprintf(&b, "// against. Used by wintui doctor for diagnostics.\n")
 	fmt.Fprintf(&b, "var wingetLocaleCoverage = []string{\n")
@@ -228,11 +319,17 @@ func main() {
 	}
 	fmt.Fprintf(&b, "}\n")
 
-	if err := os.WriteFile("winget_locales_gen.go", []byte(b.String()), 0644); err != nil {
+	formatted, err := format.Source([]byte(b.String()))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "format: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile("winget_locales_gen.go", formatted, 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "write: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "Wrote winget_locales_gen.go with %d header entries from %d locales.\n", len(entries), len(results))
+	fmt.Fprintf(os.Stderr, "Wrote winget_locales_gen.go with %d header entries, %d show labels, and %d found words from %d locales.\n",
+		len(entries), len(showEntries), len(foundEntries), len(results))
 }
 
 func capitalize(s string) string {

@@ -677,3 +677,54 @@ func TestAutoElevateHints(t *testing.T) {
 		t.Errorf("expected 1603 to likely benefit from elevation")
 	}
 }
+
+func TestParseWingetShowLocalized(t *testing.T) {
+	t.Run("de-DE", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"Gefunden Mozilla Firefox [Mozilla.Firefox]",
+			"Version: 138.0.1",
+			"Herausgeber: Mozilla",
+			"Herausgeber-URL: https://www.mozilla.org",
+			"Beschreibung: Schneller Browser.",
+			"Startseite: https://www.mozilla.org/firefox/",
+			"Lizenz: MPL-2.0",
+			"Versionshinweise:",
+			"  Fehler behoben.",
+			"URL der Versionshinweise: https://www.mozilla.org/firefox/releases/",
+			"Freigabedatum: 2026-03-20",
+			"Markierungen:",
+			"  browser",
+			"Installertyp: wix",
+			"Installer-URL: https://download.mozilla.org/?product=firefox-latest",
+			"Moniker: firefox",
+		}, "\r\n")
+		got := parseWingetShow(raw)
+		if got.Name != "Mozilla Firefox" || got.ID != "Mozilla.Firefox" {
+			t.Fatalf("header = (%q, %q), want (Mozilla Firefox, Mozilla.Firefox)", got.Name, got.ID)
+		}
+		if got.Version != "138.0.1" || got.Publisher != "Mozilla" || got.Homepage != "https://www.mozilla.org/firefox/" ||
+			got.ReleaseNotes != "Fehler behoben." || got.InstallerType != "wix" || got.ReleaseDate != "2026-03-20" {
+			t.Fatalf("de-DE parseWingetShow() = %+v", got)
+		}
+	})
+
+	t.Run("ja-JP with fullwidth colons", func(t *testing.T) {
+		raw := strings.Join([]string{
+			"見つかりました Mozilla Firefox [Mozilla.Firefox]",
+			"バージョン： 138.0.1",
+			"公開元： Mozilla",
+			"ホーム ページ： https://www.mozilla.org/firefox/",
+			"リリース ノート：",
+			"  安定性を向上。",
+			"インストーラーの種類： portable",
+		}, "\n")
+		got := parseWingetShow(raw)
+		if got.Name != "Mozilla Firefox" || got.ID != "Mozilla.Firefox" {
+			t.Fatalf("header = (%q, %q), want (Mozilla Firefox, Mozilla.Firefox)", got.Name, got.ID)
+		}
+		if got.Version != "138.0.1" || got.Publisher != "Mozilla" || got.Homepage != "https://www.mozilla.org/firefox/" ||
+			got.ReleaseNotes != "安定性を向上。" || got.InstallerType != "portable" {
+			t.Fatalf("ja-JP parseWingetShow() = %+v", got)
+		}
+	})
+}
