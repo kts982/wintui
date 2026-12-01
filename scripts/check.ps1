@@ -1,6 +1,7 @@
 param(
     [ValidateSet("pre-commit", "full")]
-    [string]$Mode = "full"
+    [string]$Mode = "full",
+    [switch]$Race
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,7 +63,11 @@ if ($Mode -eq "pre-commit") {
     exit 0
 }
 
-Invoke-Check "go test" { go test ./... }
+if ($Race) {
+    Invoke-Check "go test -race" { go test -race ./... }
+} else {
+    Invoke-Check "go test" { go test ./... }
+}
 Invoke-Check "go vet" { go vet ./... }
 
 $staticcheck = Get-Command staticcheck -ErrorAction SilentlyContinue
@@ -72,13 +77,27 @@ if (-not $staticcheck) {
 Invoke-Check "staticcheck" { staticcheck ./... }
 
 $buildOut = Join-Path $env:TEMP "wintui-build-check.exe"
-if (Test-Path $buildOut) {
-    Remove-Item $buildOut -Force
+$arm64Out = Join-Path $env:TEMP "wintui-build-check-arm64.exe"
+foreach ($out in @($buildOut, $arm64Out)) {
+    if (Test-Path $out) {
+        Remove-Item $out -Force
+    }
 }
 try {
-    Invoke-Check "go build" { go build -o $buildOut . }
+    Invoke-Check "go build (amd64)" { go build -o $buildOut . }
+    Invoke-Check "go build (arm64)" {
+        $prevArch = $env:GOARCH
+        $env:GOARCH = "arm64"
+        try {
+            go build -o $arm64Out .
+        } finally {
+            $env:GOARCH = $prevArch
+        }
+    }
 } finally {
-    if (Test-Path $buildOut) {
-        Remove-Item $buildOut -Force
+    foreach ($out in @($buildOut, $arm64Out)) {
+        if (Test-Path $out) {
+            Remove-Item $out -Force
+        }
     }
 }

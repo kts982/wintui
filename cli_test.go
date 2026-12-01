@@ -12,7 +12,7 @@ import (
 func TestCLIContract(t *testing.T) {
 	// Build the wintui binary for testing
 	exePath := filepath.Join(t.TempDir(), "wintui-test.exe")
-	buildCmd := exec.Command("go", "build", "-o", exePath, ".")
+	buildCmd := exec.Command("go", "build", "-buildvcs=false", "-o", exePath, ".")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("Failed to build test binary: %v\nOutput: %s", err, out)
 	}
@@ -41,7 +41,7 @@ func TestCLIContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		buildMock := exec.Command("go", "build", "-o", dummyWinget, dummyWingetSrc)
+		buildMock := exec.Command("go", "build", "-buildvcs=false", "-o", dummyWinget, dummyWingetSrc)
 		if out, err := buildMock.CombinedOutput(); err != nil {
 			t.Fatalf("Failed to build mock winget: %v\nOutput: %s", err, out)
 		}

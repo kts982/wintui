@@ -11,19 +11,24 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// TestMain points %APPDATA% at a temporary directory before any test runs, so
-// settings.json, cache.json and history.json resolve there (os.UserConfigDir)
-// and no test reads or writes the user's real files — not even for the length
-// of a run that crashes or is interrupted. %LOCALAPPDATA% stays real: winget's
-// path validation depends on it.
+// TestMain points %APPDATA% and userCacheDirPath at temporary directories
+// before any test runs, so settings.json, cache.json, history.json, and
+// self-update/toast state never read or write the user's real profile — not
+// even for the length of a run that crashes or is interrupted. %LOCALAPPDATA%
+// stays real: winget's path validation depends on it.
 func TestMain(m *testing.M) {
 	appData, err := os.MkdirTemp("", "wintui-test-appdata-")
+	if err != nil {
+		panic(err)
+	}
+	cacheDir, err := os.MkdirTemp("", "wintui-test-cache-")
 	if err != nil {
 		panic(err)
 	}
 	if err := os.Setenv("APPDATA", appData); err != nil {
 		panic(err)
 	}
+	userCacheDirPath = func() (string, error) { return cacheDir, nil }
 
 	// Action-history write-points (finishBatch, the CLI upgrade loops) go through
 	// historyRecordFn. Default it to a no-op so no test writes the real
@@ -38,6 +43,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 
 	_ = os.RemoveAll(appData)
+	_ = os.RemoveAll(cacheDir)
 	os.Exit(code)
 }
 
