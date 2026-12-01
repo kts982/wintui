@@ -417,7 +417,10 @@ func (m *elevationManager) runCommandElevatedIf(ctx context.Context, allowed fun
 
 			switch resp.Type {
 			case "line":
-				outChan <- resp.Data
+				if !sendStreamLine(ctx, outChan, resp.Data) {
+					fail(ctx.Err())
+					return
+				}
 			case "done":
 				errChan <- nil
 				return

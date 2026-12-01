@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -1021,6 +1022,15 @@ func awaitStream(args []string, outChan <-chan string, errChan <-chan error) tea
 	}
 }
 
+func sendStreamLine(ctx context.Context, out chan<- string, line string) bool {
+	select {
+	case out <- line:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func runWingetStreamCtx(ctx context.Context, nonInteractive bool, args ...string) (<-chan string, <-chan error) {
 	if ctx == nil {
 		panic("runWingetStreamCtx: ctx is nil! args: " + strings.Join(args, " "))
@@ -1057,9 +1067,26 @@ func runWingetStreamCtx(ctx context.Context, nonInteractive bool, args ...string
 			errChan <- err
 			return
 		}
+		// Always reap the child process, also when scanning stops early.
+		// This runs before the channels close, so it must not block for
+		// good. After a cancellation the context has killed winget and Wait
+		// returns. After a read error winget is still running with nobody
+		// reading its output, and would block on a full pipe for ever:
+		// drain the pipe so it can finish, then reap it.
+		waited := false
+		defer func() {
+			if waited {
+				return
+			}
+			if ctx.Err() == nil {
+				_, _ = io.Copy(io.Discard, stdout)
+			}
+			_ = cmd.Wait()
+		}()
 
 		var rawOutput strings.Builder
 		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		scanner.Split(splitCRorLF)
 		for scanner.Scan() {
 			rawLine := scanner.Text()
@@ -1068,9 +1095,7 @@ func runWingetStreamCtx(ctx context.Context, nonInteractive bool, args ...string
 
 			// Emit progress update first (before filtering the line out).
 			if pct, ok := extractProgressPercent(rawLine); ok {
-				select {
-				case outChan <- progressLineSentinel(pct):
-				case <-ctx.Done():
+				if !sendStreamLine(ctx, outChan, progressLineSentinel(pct)) {
 					errChan <- fmt.Errorf("cancelled")
 					return
 				}
@@ -1078,9 +1103,7 @@ func runWingetStreamCtx(ctx context.Context, nonInteractive bool, args ...string
 
 			lines := streamWingetOutputLines(rawLine)
 			for _, line := range lines {
-				select {
-				case outChan <- line:
-				case <-ctx.Done():
+				if !sendStreamLine(ctx, outChan, line) {
 					errChan <- fmt.Errorf("cancelled")
 					return
 				}
@@ -1095,6 +1118,7 @@ func runWingetStreamCtx(ctx context.Context, nonInteractive bool, args ...string
 			return
 		}
 
+		waited = true
 		waitErr := cmd.Wait()
 		if ctx.Err() != nil {
 			errChan <- fmt.Errorf("cancelled")
@@ -1184,27 +1208,39 @@ func runWithElevationRetry(ctx context.Context, eff Settings, note string, args 
 		defer close(proxyErr)
 
 		if note != "" {
-			proxyOut <- note
+			if !sendStreamLine(ctx, proxyOut, note) {
+				proxyErr <- fmt.Errorf("cancelled")
+				return
+			}
 		}
 		var lines []string
 		for line := range outChan {
 			lines = append(lines, line)
-			proxyOut <- line
+			if !sendStreamLine(ctx, proxyOut, line) {
+				proxyErr <- fmt.Errorf("cancelled")
+				return
+			}
 		}
 
 		err := <-errChan
 		allowed := func(separate bool) bool { return retryHelperAllowed(eff, separate) }
 		if err != nil && requiresElevation(err, strings.Join(lines, "\n")) && !isElevated() && eff.AutoElevate &&
 			allowed(globalElevator.separateAccount()) {
-			proxyOut <- "Elevation required. Requesting..."
+			if !sendStreamLine(ctx, proxyOut, "Elevation required. Requesting...") {
+				proxyErr <- fmt.Errorf("cancelled")
+				return
+			}
 			eOut, eErr, initErr := globalElevator.runCommandElevatedIf(ctx, allowed, args...)
 			if initErr != nil {
-				proxyOut <- noteElevation(ctx, fmt.Sprintf("Automatic elevation failed: %v", initErr))
+				_ = sendStreamLine(ctx, proxyOut, noteElevation(ctx, fmt.Sprintf("Automatic elevation failed: %v", initErr)))
 				proxyErr <- err
 				return
 			}
 			for line := range eOut {
-				proxyOut <- line
+				if !sendStreamLine(ctx, proxyOut, line) {
+					proxyErr <- fmt.Errorf("cancelled")
+					return
+				}
 			}
 			proxyErr <- <-eErr
 			return
@@ -1396,31 +1432,43 @@ func uninstallPackageElevatedStreamCtx(ctx context.Context, pkg Package, allVers
 		defer close(outChan)
 		defer close(errChan)
 
-		runAttempt := func(includePurge bool) (string, error, error) {
+		runAttempt := func(includePurge bool) (string, error, error, bool) {
 			streamOut, streamErr, initErr := runForcedElevated(ctx, retryOpUninstall, pkg.ID, pkg.Source, uninstallCommandArgs(pkg, includePurge, allVersions)...)
 			if initErr != nil {
-				return "", nil, initErr
+				return "", nil, initErr, false
 			}
 			var lines []string
 			for line := range streamOut {
 				lines = append(lines, line)
-				outChan <- line
+				if !sendStreamLine(ctx, outChan, line) {
+					errChan <- fmt.Errorf("cancelled")
+					return "", fmt.Errorf("cancelled"), nil, true
+				}
 			}
 			err, ok := <-streamErr
 			if !ok {
 				err = nil
 			}
-			return strings.Join(lines, "\n"), err, nil
+			return strings.Join(lines, "\n"), err, nil, false
 		}
 
-		output, err, initErr := runAttempt(purgeOnUninstall)
+		output, err, initErr, aborted := runAttempt(purgeOnUninstall)
+		if aborted {
+			return
+		}
 		if initErr != nil {
 			errChan <- initErr
 			return
 		}
 		if shouldRetryUninstallWithoutPurge(err, output) {
-			outChan <- "Retrying without purge..."
-			_, err, initErr = runAttempt(false)
+			if !sendStreamLine(ctx, outChan, "Retrying without purge...") {
+				errChan <- fmt.Errorf("cancelled")
+				return
+			}
+			_, err, initErr, aborted = runAttempt(false)
+			if aborted {
+				return
+			}
 			if initErr != nil {
 				errChan <- initErr
 				return
