@@ -34,6 +34,46 @@ type execModal struct {
 	countdown        int  // countdown seconds before an automatic batch starts
 	selfAutoDeferred bool // WinTUI self-package was excluded from this auto batch
 	cancelled        bool // the batch was cancelled with esc while running
+	historyID        string
+}
+
+// saveHistory records the batch as it stands: its progress while items are
+// still running or queued, its result once none are. Every save of one batch
+// replaces the one before it.
+func (m *execModal) saveHistory(selectedVersions map[string]string, cancelled bool) {
+	if len(m.items) == 0 {
+		return
+	}
+	if m.historyID == "" {
+		m.historyID = newBatchID()
+	}
+	rec := buildTUIHistoryRecord(m.items, historyTriggerTUI, selectedVersions)
+	if !cancelled {
+		for i, bi := range m.items {
+			switch bi.status {
+			case batchRunning:
+				rec.Items[i] = inFlightHistoryItem(rec.Items[i])
+			case batchQueued:
+				rec.Items[i] = queuedHistoryItem(rec.Items[i])
+			}
+		}
+	}
+	rec.ID = m.historyID
+	_, _ = historyRecordFn(rec)
+}
+
+// terminalCloserLines warns about the items that may close the terminal.
+func (m execModal) terminalCloserLines() []string {
+	var lines []string
+	for _, bi := range m.items {
+		if bi.action == retryOpInstall {
+			continue
+		}
+		if w := terminalCloserWarning(bi.item.pkg.ID); w != "" {
+			lines = append(lines, "", warnStyle.Render(w))
+		}
+	}
+	return lines
 }
 
 func newExecModal(action retryOp, items []batchItem) execModal {
@@ -301,6 +341,7 @@ func (m execModal) viewCountdown() (string, []string, string) {
 		body = append(body, "")
 		body = append(body, "  "+helpStyle.Render("WinTUI is also marked Auto — apply it manually from the Updates list."))
 	}
+	body = append(body, m.terminalCloserLines()...)
 	actions := lipgloss.NewStyle().Bold(true).Foreground(accent).Render("enter") + " start now" +
 		"  •  " + lipgloss.NewStyle().Bold(true).Foreground(accent).Render("esc") + " cancel"
 	return title, body, actions
@@ -334,6 +375,7 @@ func (m execModal) viewReview() (string, []string, string) {
 			}
 		}
 	}
+	body = append(body, m.terminalCloserLines()...)
 	verb := string(m.action)
 	if m.action == retryOpApply {
 		verb = "apply"

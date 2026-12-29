@@ -519,10 +519,13 @@ func upgradeIDs(ctx context.Context, ids []string, raw []Package, settings Setti
 
 	fmt.Fprintf(out, "Upgrading %d package(s) by ID:\n", len(requested))
 
+	requested = terminalClosersLast(requested, func(id string) string { return id })
+
+	histID := newBatchID()
 	var histItems []historyItem
 	defer func() {
 		if len(histItems) > 0 {
-			_, _ = historyRecordFn(newHistoryRecord(historyTriggerCLIID, histItems))
+			saveHistoryRecord(histID, historyTriggerCLIID, histItems)
 		}
 	}()
 
@@ -535,7 +538,7 @@ func upgradeIDs(ctx context.Context, ids []string, raw []Package, settings Setti
 		upgraded    int
 	)
 
-	for _, id := range requested {
+	for i, id := range requested {
 		key := strings.ToLower(id)
 		pkg, ok := upgradeable[key]
 		if !ok {
@@ -563,6 +566,16 @@ func upgradeIDs(ctx context.Context, ids []string, raw []Package, settings Setti
 			histItems = append(histItems, item)
 			continue
 		}
+		if w := terminalCloserWarning(pkg.ID); w != "" {
+			fmt.Fprintln(out, "  ! "+w)
+		}
+		var queued []Package
+		for _, rest := range requested[i+1:] {
+			if p, ok := upgradeable[strings.ToLower(rest)]; ok {
+				queued = append(queued, p)
+			}
+		}
+		saveHistoryProgress(histID, historyTriggerCLIID, histItems, cliUpgradeItem(pkg, historyStatusPending), cliQueuedItems(queued))
 		pkgCtx, notes := withElevationNotes(ctx)
 		err := streamUpgradeFn(pkgCtx, pkg, out)
 		if r, ok := asElevationRefusal(err); ok {
@@ -653,23 +666,27 @@ func upgradePlanned(ctx context.Context, pkgs []Package, held int, mode string, 
 	}
 	fmt.Fprintln(out, ":")
 
+	pkgs = terminalClosersLast(pkgs, func(p Package) string { return p.ID })
+
 	// Record this CLI run to action history on return (covers both the normal
 	// and the only-self-pending early exit). Skipped via the len check when no
-	// package was processed.
+	// package was processed. The deferred write never runs when the process is
+	// killed, so progress is also saved before each package.
 	trigger := historyTriggerCLIAll
 	if mode == "auto" {
 		trigger = historyTriggerCLIAuto
 	}
+	histID := newBatchID()
 	var histItems []historyItem
 	defer func() {
 		if len(histItems) > 0 {
-			_, _ = historyRecordFn(newHistoryRecord(trigger, histItems))
+			saveHistoryRecord(histID, trigger, histItems)
 		}
 	}()
 
 	var failures, refused []string
 	var skippedSelf bool
-	for _, pkg := range pkgs {
+	for i, pkg := range pkgs {
 		fmt.Fprintf(out, "\n%s\n", cliAccent(fmt.Sprintf("→ %s (%s) %s → %s", pkg.Name, pkg.ID, pkg.Version, pkg.Available)))
 		if isSelfPackageID(pkg.ID) && isRunningInstalledWinTUI() {
 			fmt.Fprintln(out, "  • skipped: WinTUI can't upgrade itself in a batch. Run 'wintui upgrade --self' (or launch the TUI) to update WinTUI.")
@@ -679,6 +696,10 @@ func upgradePlanned(ctx context.Context, pkgs []Package, held int, mode string, 
 			histItems = append(histItems, item)
 			continue
 		}
+		if w := terminalCloserWarning(pkg.ID); w != "" {
+			fmt.Fprintln(out, "  ! "+w)
+		}
+		saveHistoryProgress(histID, trigger, histItems, cliUpgradeItem(pkg, historyStatusPending), cliQueuedItems(pkgs[i+1:]))
 		pkgCtx, notes := withElevationNotes(ctx)
 		err := streamUpgradeFn(pkgCtx, pkg, out)
 		if r, ok := asElevationRefusal(err); ok {

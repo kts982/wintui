@@ -435,6 +435,7 @@ func (s workspaceScreen) processNextBatchItem() (screen, tea.Cmd) {
 	current.progress = 0
 	current.startedAt = time.Now()
 	current.latestLine = ""
+	s.modal.saveHistory(s.selectedVersions, false)
 
 	// A Ctrl+E retry forces elevation, except for items whose rules forbid it
 	// (only blocked-by-process items get here with such rules): those retry
@@ -546,9 +547,7 @@ func (s workspaceScreen) finishBatch() (screen, tea.Cmd) {
 	// path that funnels through finishBatch: manual batch, install-from-search,
 	// on-launch auto-update, and Ctrl+E elevation retry (each retry is its own
 	// record). Versions are read from the batch items — no winget re-query.
-	if len(s.modal.items) > 0 {
-		_, _ = historyRecordFn(buildTUIHistoryRecord(s.modal.items, historyTriggerTUI, s.selectedVersions))
-	}
+	s.modal.saveHistory(s.selectedVersions, false)
 
 	// Dispatch the batch-finish toast off the Update goroutine: first-time
 	// shortcut creation compiles C# via PowerShell and sleeps 1.5 s to let

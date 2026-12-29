@@ -89,6 +89,25 @@ type globalShortcutBlocker interface {
 	blocksGlobalShortcuts() bool
 }
 
+// consoleCloseMsg replaces bubbletea's InterruptMsg, which ends the program
+// at once and with an error. In raw mode a typed Ctrl+C is a key press, so an
+// interrupt always comes from another program: typically an installer that
+// asks the programs in this console to close.
+type consoleCloseMsg struct{}
+
+func deferConsoleClose(_ tea.Model, msg tea.Msg) tea.Msg {
+	if _, ok := msg.(tea.InterruptMsg); ok {
+		return consoleCloseMsg{}
+	}
+	return msg
+}
+
+// consoleCloseRefuser is implemented by screens with work that such a request
+// must not cut short.
+type consoleCloseRefuser interface {
+	refusesConsoleClose() bool
+}
+
 type fullHelpProvider interface {
 	fullHelpKeys() [][]key.Binding
 }
@@ -260,6 +279,13 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			next, screenCmd := a.updateScreen(a.currentScreenID(), msg)
 			return next, tea.Batch(screenCmd, logoTick())
 		}
+
+	case consoleCloseMsg:
+		if r, ok := a.activeScreen().(consoleCloseRefuser); ok && r.refusesConsoleClose() {
+			return a, nil
+		}
+		a.quitting = true
+		return a, tea.Quit
 
 	case tea.KeyPressMsg:
 		blockGlobalShortcuts := false

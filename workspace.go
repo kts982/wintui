@@ -342,9 +342,7 @@ func (s workspaceScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 					// completions once phase is complete), so already-succeeded installs
 					// would otherwise leave no history; recording first keeps the
 					// queued / in-flight items as "skipped" rather than "error".
-					if len(s.modal.items) > 0 {
-						_, _ = historyRecordFn(buildTUIHistoryRecord(s.modal.items, historyTriggerTUI, s.selectedVersions))
-					}
+					s.modal.saveHistory(s.selectedVersions, true)
 					// Mark the queued items and the one in flight (running, or
 					// waiting for elevation) skipped, as the history record has
 					// them, and finish.
@@ -735,7 +733,7 @@ func (s workspaceScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		for i, t := range targets {
 			bi[i] = batchItem{action: msg.req.Op, item: t, status: batchQueued}
 		}
-		m := newExecModal(msg.req.Op, bi)
+		m := newExecModal(msg.req.Op, sortBatchItems(bi))
 		m.phase = execPhaseRunning
 		s.modal = &m
 		s.state = workspaceExecuting

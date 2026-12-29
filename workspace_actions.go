@@ -154,7 +154,15 @@ func batchModalAction(items []batchItem) retryOp {
 	return action
 }
 
+// sortBatchItems moves the packages that may close this terminal to the end,
+// and WinTUI itself, which needs WinTUI to exit, after them.
 func sortBatchItems(items []batchItem) []batchItem {
+	items = terminalClosersLast(items, func(bi batchItem) string {
+		if bi.action == retryOpInstall {
+			return "" // a new install has no windows to close
+		}
+		return bi.item.pkg.ID
+	})
 	var regular []batchItem
 	var self []batchItem
 	for _, item := range items {

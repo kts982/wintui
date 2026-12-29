@@ -292,10 +292,15 @@ func executeImport(out io.Writer, pkgs []importPkg) error {
 
 	ctx := context.Background()
 	var failures, refused int
+	histID := newBatchID()
+	planned := make([]historyItem, len(pkgs))
+	for i, pkg := range pkgs {
+		planned[i] = historyItem{ID: pkg.ID, Name: pkg.Name, Source: resolveImportSource(pkg), Action: historyActionInstall, ToVersion: pkg.Version, Status: historyStatusOK}
+	}
 	var histItems []historyItem
 	defer func() {
 		if len(histItems) > 0 {
-			_, _ = historyRecordFn(newHistoryRecord(historyTriggerCLIImport, histItems))
+			saveHistoryRecord(histID, historyTriggerCLIImport, histItems)
 		}
 	}()
 	for i, pkg := range pkgs {
@@ -305,8 +310,9 @@ func executeImport(out io.Writer, pkgs []importPkg) error {
 		// "install latest" (the default --with-versions=false case);
 		// non-empty pins to that exact version, surfacing winget's own
 		// "version not found" error if it has aged out of the catalog.
+		item := planned[i]
+		saveHistoryProgress(histID, historyTriggerCLIImport, histItems, item, planned[i+1:])
 		_, err := importInstallFn(ctx, Package{ID: pkg.ID, Source: source}, pkg.Version)
-		item := historyItem{ID: pkg.ID, Name: pkg.Name, Source: source, Action: historyActionInstall, ToVersion: pkg.Version, Status: historyStatusOK}
 		if r, ok := asElevationRefusal(err); ok {
 			refused++
 			fmt.Fprintf(out, "      • %v\n", r)
