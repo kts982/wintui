@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -56,7 +57,7 @@ const (
 const (
 	historyStatusOK      = "ok"
 	historyStatusError   = "error"
-	historyStatusPending = "pending" // self-upgrade deferred to restart
+	historyStatusPending = "pending" // self-upgrade deferred to restart, or no result recorded yet
 	historyStatusSkipped = "skipped" // held / not-found / not-attempted
 )
 
@@ -73,7 +74,7 @@ type historyEnvelope struct {
 // not separate storage.
 type historyRecord struct {
 	ID        string         `json:"id"`        // time-sortable batch id, see newBatchID
-	Timestamp time.Time      `json:"timestamp"` // UTC, batch completion
+	Timestamp time.Time      `json:"timestamp"` // UTC, last save (batch completion)
 	Trigger   string         `json:"trigger"`   // one of the historyTrigger* values
 	Action    string         `json:"action"`    // dominant op: upgrade|install|uninstall|mixed
 	Items     []historyItem  `json:"items"`
@@ -222,7 +223,9 @@ func loadHistoryFrom(path string) (historyEnvelope, error) {
 	}
 }
 
-// recordHistory appends one batch record to the real history file.
+// recordHistory writes one batch record to the real history file. A record
+// whose ID is already there replaces the earlier one, so a running batch can
+// save its progress under one ID.
 func recordHistory(rec historyRecord) (string, error) { return recordHistoryTo(historyPath(), rec) }
 
 func recordHistoryTo(path string, rec historyRecord) (string, error) {
@@ -247,6 +250,7 @@ func recordHistoryTo(path string, rec historyRecord) (string, error) {
 	}
 	rec.Summary = summarize(rec.Items) // invariant: summary always derives from items
 
+	env.Records = slices.DeleteFunc(env.Records, func(r historyRecord) bool { return r.ID == rec.ID })
 	env.Records = append(env.Records, rec)
 	boundHistoryRecords(&env)
 	env.Version = historyEnvelopeVersion
@@ -325,6 +329,51 @@ func newHistoryRecord(trigger string, items []historyItem) historyRecord {
 	}
 }
 
+// Notes on the items of a batch that has no final record yet. A reader sees
+// them while the batch runs, and for good if WinTUI was closed during it.
+const (
+	historyNoteNoResult   = "no result recorded: still running, or WinTUI was closed during this package"
+	historyNoteNotStarted = "not started: batch still running, or WinTUI was closed before this package"
+)
+
+// saveHistoryProgress records a batch before its next package starts, so that
+// WinTUI being closed or killed mid-batch still leaves a trace. The batch's
+// final record, written under the same id, replaces it.
+func saveHistoryProgress(id, trigger string, done []historyItem, current historyItem, queued []historyItem) {
+	items := make([]historyItem, 0, len(done)+1+len(queued))
+	items = append(items, done...)
+	items = append(items, inFlightHistoryItem(current))
+	for _, it := range queued {
+		items = append(items, queuedHistoryItem(it))
+	}
+	saveHistoryRecord(id, trigger, items)
+}
+
+func inFlightHistoryItem(it historyItem) historyItem {
+	it.Status, it.Error, it.Notes = historyStatusPending, "", historyNoteNoResult
+	return it
+}
+
+func queuedHistoryItem(it historyItem) historyItem {
+	it.Status, it.Error, it.Notes = historyStatusSkipped, "", historyNoteNotStarted
+	return it
+}
+
+func saveHistoryRecord(id, trigger string, items []historyItem) {
+	rec := newHistoryRecord(trigger, items)
+	rec.ID = id
+	_, _ = historyRecordFn(rec)
+}
+
+// cliQueuedItems is the not-yet-run rest of a headless upgrade.
+func cliQueuedItems(pkgs []Package) []historyItem {
+	items := make([]historyItem, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		items = append(items, cliUpgradeItem(pkg, historyStatusSkipped))
+	}
+	return items
+}
+
 // buildTUIHistoryRecord turns a finished workspace batch into a history record.
 // Versions come straight from the batch item (no winget re-query): the installed
 // version is the from-version. The target is the user's explicitly chosen
@@ -391,10 +440,14 @@ func cliRefusedItem(pkg Package, r *elevationRefusal) historyItem {
 // version/error slices the TUI import state machine carries. Installs have no
 // from-version; the (optional) pinned version is the target. errs is indexed in
 // step with ids; a nil entry (or a short slice) means success.
-func recordImportHistory(trigger string, ids, sources, versions []string, errs []error) {
+func recordImportHistory(id, trigger string, ids, sources, versions []string, errs []error) {
 	if len(ids) == 0 {
 		return
 	}
+	saveHistoryRecord(id, trigger, importHistoryItems(ids, sources, versions, errs))
+}
+
+func importHistoryItems(ids, sources, versions []string, errs []error) []historyItem {
 	items := make([]historyItem, 0, len(ids))
 	for i, id := range ids {
 		it := historyItem{ID: id, Action: historyActionInstall, Status: historyStatusOK}
@@ -415,5 +468,5 @@ func recordImportHistory(trigger string, ids, sources, versions []string, errs [
 		}
 		items = append(items, it)
 	}
-	_, _ = historyRecordFn(newHistoryRecord(trigger, items))
+	return items
 }

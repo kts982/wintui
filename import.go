@@ -87,6 +87,7 @@ type importModel struct {
 	batchOutputs  []string
 	batchErrs     []error
 	batchErr      error
+	historyID     string // this install batch's history record
 
 	statusMsg string
 }
@@ -141,6 +142,13 @@ func (m importModel) activate() (importModel, tea.Cmd) {
 // the foreground (matches the cleanup-tab executing-state contract).
 func (m importModel) blocksGlobalShortcuts() bool {
 	return m.active
+}
+
+// saveProgress records the batch as it stands before install batchCurrent starts.
+func (m importModel) saveProgress() {
+	n := m.batchCurrent
+	items := importHistoryItems(m.batchIDs, m.batchSources, m.batchVersions, m.batchErrs)
+	saveHistoryProgress(m.historyID, historyTriggerTUIImport, items[:n], items[n], items[n+1:])
 }
 
 // ── File scanning & loading ────────────────────────────────────────
@@ -482,6 +490,8 @@ func (m importModel) update(msg tea.Msg, installed []Package) (importModel, tea.
 
 				if m.batchTotal > 0 {
 					m.batchName = m.batchIDs[0]
+					m.historyID = newBatchID()
+					m.saveProgress()
 					return m, tea.Batch(m.spinner.Tick,
 						importInstallSingleCmd(ctx, ids[0], sources[0], versions[0], 0)), true
 				}
@@ -499,7 +509,7 @@ func (m importModel) update(msg tea.Msg, installed []Package) (importModel, tea.
 				// still land in action history. batchCurrent is the count of
 				// resolved items, so this excludes the in-flight (unknown) one.
 				if m.batchCurrent > 0 {
-					recordImportHistory(historyTriggerTUIImport,
+					recordImportHistory(m.historyID, historyTriggerTUIImport,
 						m.batchIDs[:m.batchCurrent],
 						m.batchSources[:m.batchCurrent],
 						m.batchVersions[:m.batchCurrent],
@@ -577,6 +587,7 @@ func (m importModel) update(msg tea.Msg, installed []Package) (importModel, tea.
 		}
 		if m.batchCurrent < m.batchTotal {
 			m.batchName = m.batchIDs[m.batchCurrent]
+			m.saveProgress()
 			return m, importInstallSingleCmd(m.ctx,
 				m.batchIDs[m.batchCurrent],
 				m.batchSources[m.batchCurrent],
@@ -585,7 +596,7 @@ func (m importModel) update(msg tea.Msg, installed []Package) (importModel, tea.
 		}
 		m.progress = m.progress.stop()
 		m.state = importDone
-		recordImportHistory(historyTriggerTUIImport, m.batchIDs, m.batchSources, m.batchVersions, m.batchErrs)
+		recordImportHistory(m.historyID, historyTriggerTUIImport, m.batchIDs, m.batchSources, m.batchVersions, m.batchErrs)
 		cache.invalidate()
 		return m, nil, true
 

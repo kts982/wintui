@@ -107,7 +107,7 @@ wintui check --json`,
 			}
 		}
 
-		p := tea.NewProgram(newApp(req))
+		p := tea.NewProgram(newApp(req), tea.WithFilter(deferConsoleClose))
 		_, err := p.Run()
 		globalElevator.shutdown()
 		return err

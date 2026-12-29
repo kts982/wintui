@@ -580,6 +580,8 @@ func (s cleanupScreen) blocksGlobalShortcuts() bool {
 	return s.state == cleanupExecuting
 }
 
+func (s cleanupScreen) refusesConsoleClose() bool { return s.state == cleanupExecuting }
+
 // ── helpKeys ──────────────────────────────────────────────────────────
 
 func (s cleanupScreen) helpKeys() []key.Binding {

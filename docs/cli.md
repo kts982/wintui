@@ -126,6 +126,10 @@ Run from an elevated terminal, the upgrade skips user-scope packages (a
 non-elevated" message instead of running winget as administrator for them;
 see [Elevation](elevation.md#user-scope-packages).
 
+PowerShell and Windows Terminal always run last, in the TUI too, with a
+warning: their installers may close open windows, including the one WinTUI
+runs in. Everything else in the batch is finished by then.
+
 `--all`, `--auto`, and `--id` are mutually exclusive.
 
 The running WinTUI binary is **not** upgraded by `--all` / `--auto` / `--id`;
@@ -403,6 +407,12 @@ Store auto-updates, and other tools are **not** captured — history will not ma
 the cache (so completion and queries work even if you've only ever used the CLI).
 The newest 1000 batches are kept; WinTUI self-upgrades are recorded as `pending`
 (the handoff finishes after restart).
+
+A batch is saved before each package starts, so a run that was closed or killed
+part-way still shows up: the package that was running is `pending` with the note
+"no result recorded", and the ones after it are `skipped` with the note "not
+started". `wintui history <id>` and `--json` show the notes. A
+batch that is still running looks the same until it ends.
 
 ### fix
 

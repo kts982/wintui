@@ -591,6 +591,15 @@ func (s workspaceScreen) blocksGlobalShortcuts() bool {
 		s.state == workspaceExecuting || s.state == workspaceConfirm
 }
 
+// refusesConsoleClose keeps a running batch going, and its results on screen
+// until they are dismissed.
+func (s workspaceScreen) refusesConsoleClose() bool {
+	if s.modal != nil && (s.modal.phase == execPhaseRunning || s.modal.phase == execPhaseComplete) {
+		return true
+	}
+	return s.importer.active && (s.importer.state == importInstalling || s.importer.state == importDone)
+}
+
 // ── Filter support ────────────────────────────────────────────────
 
 // matchItems filters workspace items using the fuzzy filter.

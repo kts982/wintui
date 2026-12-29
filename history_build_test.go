@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 )
 
@@ -15,6 +16,10 @@ func captureHistory(t *testing.T) *[]historyRecord {
 	var recs []historyRecord
 	orig := historyRecordFn
 	historyRecordFn = func(rec historyRecord) (string, error) {
+		// Like the real store, a record with a known ID replaces the earlier one.
+		if rec.ID != "" {
+			recs = slices.DeleteFunc(recs, func(r historyRecord) bool { return r.ID == rec.ID })
+		}
 		recs = append(recs, rec)
 		return rec.ID, nil
 	}
@@ -179,7 +184,7 @@ func TestUpgradePlannedEmptyWritesNoHistory(t *testing.T) {
 
 func TestRecordImportHistory(t *testing.T) {
 	recs := captureHistory(t)
-	recordImportHistory(historyTriggerTUIImport,
+	recordImportHistory("", historyTriggerTUIImport,
 		[]string{"A.Pkg", "B.Pkg"},
 		[]string{"winget", "winget"},
 		[]string{"", "3.0"},
