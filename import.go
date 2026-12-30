@@ -466,16 +466,19 @@ func (m importModel) update(msg tea.Msg, installed []Package) (importModel, tea.
 				m.ctx = ctx
 
 				var ids, sources, versions []string
-				for i, sel := range m.selected {
-					if sel && i < len(m.packages) {
-						ids = append(ids, m.packages[i].ID)
-						sources = append(sources, resolveImportSource(m.packages[i]))
-						// Empty Version means "install latest" — the
-						// without-versions export path or a legacy raw
-						// array that omitted versions. Pinned versions
-						// are honored verbatim.
-						versions = append(versions, m.packages[i].Version)
+				// Walk the packages, not the selection map: a map has no fixed
+				// order, and the batch must follow the file.
+				for i, pkg := range m.packages {
+					if !m.selected[i] {
+						continue
 					}
+					ids = append(ids, pkg.ID)
+					sources = append(sources, resolveImportSource(pkg))
+					// Empty Version means "install latest" — the
+					// without-versions export path or a legacy raw
+					// array that omitted versions. Pinned versions
+					// are honored verbatim.
+					versions = append(versions, pkg.Version)
 				}
 				m.batchIDs = ids
 				m.batchSources = sources
