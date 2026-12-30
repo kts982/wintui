@@ -306,10 +306,11 @@ var wingetErrorCodes = []struct{ code, desc string }{
 	// Worded so requiresElevation's text patterns ("run as admin") miss it:
 	// this one means elevation must NOT be retried.
 	{"0x8a150056", "the installer refuses to run elevated (run it without elevation)"},
-	{"0x8a15007d", "installed for user scope, so winget will not uninstall it as administrator (run WinTUI non-elevated)"},
+	{"0x8a15007d", "winget refuses this as administrator for a package in your user scope (run WinTUI non-elevated; for a portable package, run 'wintui fix --portable' first)"},
 	{"0x8a150014", "no installed package found matching input criteria"},
+	{"0x8a150016", "more than one package matches"},
 	{"0x8a150010", "no installer applies to this system"},
-	{"0x8a15008e", "the upgrade uses a different install technology than the installed version (the package manages its own updates)"},
+	{"0x8a15008e", "the new version uses a different install technology than the installed one (uninstall the package, then install the new version)"},
 	{"0x8a15002b", "no applicable update found"},
 	{"0x8a150101", "the application is running (close it and retry)"},
 	{"0x8a150103", "a file is in use (close the application and retry)"},
@@ -331,6 +332,7 @@ var wingetErrorCodes = []struct{ code, desc string }{
 	{"0x80073cf3", "package install failed (conflicting package)"},
 	{"0x80073d02", "installation blocked by a running process"},
 	{"0x80072efd", "network connection failed while reaching the package source (check VPN/proxy/firewall)"},
+	{"0x80072ee2", "network request timed out (check VPN/proxy/firewall)"},
 	{"3221226525", "installer was terminated (close the app before upgrading)"},
 	{"1603", "installer failed with a fatal error"},
 	{"1618", "another installation is already in progress"},
