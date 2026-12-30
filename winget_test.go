@@ -504,6 +504,31 @@ func TestFriendlyWingetErrorMapsConnectivityCode(t *testing.T) {
 	}
 }
 
+// The advice in these messages must not read as "needs administrator" or
+// "close the app": either would offer a retry that cannot help.
+func TestFriendlyWingetErrorAdviceForRefusedUpgrades(t *testing.T) {
+	cases := []struct {
+		status, code, advice string
+	}{
+		{"exit status 2316632189", "0x8a15007d", "wintui fix --portable"},
+		{"exit status 2316632206", "0x8a15008e", "uninstall the package, then install the new version"},
+		{"exit status 2316632086", "0x8a150016", "more than one package matches"},
+		{"exit status 2147954402", "0x80072ee2", "timed out"},
+	}
+	for _, c := range cases {
+		err := friendlyWingetError(assertErr(c.status), "", "")
+		if got := err.Error(); !strings.Contains(got, c.advice) || !strings.Contains(got, "("+c.code+")") {
+			t.Errorf("friendlyWingetError(%s) = %q, want %q and code %s", c.status, got, c.advice, c.code)
+		}
+		if requiresElevation(err, "") || likelyBenefitsFromElevation(err, "") {
+			t.Errorf("%s offers an elevated retry", c.code)
+		}
+		if isProcessInUseError(err, "") {
+			t.Errorf("%s reads as a running process", c.code)
+		}
+	}
+}
+
 func TestLikelyBenefitsFromElevationTreats1603AsSoftRetryCandidate(t *testing.T) {
 	err := assertErr("installer failed with a fatal error (1603)")
 	if !likelyBenefitsFromElevation(err, "Uninstall failed with exit code: 1603") {
