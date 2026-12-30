@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: kts982.WinTUI
 PackageVersion: 2.12.2
@@ -45,4 +45,4 @@ ReleaseNotes: |-
   - Dependencies: Go 1.26.12 (security releases), bubbletea 2.2.0, lipgloss 2.1.1, bubbles 2.2.2; the Win32 syscall symbol set is identical to v2.12.1.
 ReleaseNotesUrl: https://github.com/kts982/wintui/releases/tag/v2.12.2
 ManifestType: defaultLocale
-ManifestVersion: 1.12.0
+ManifestVersion: 1.28.0

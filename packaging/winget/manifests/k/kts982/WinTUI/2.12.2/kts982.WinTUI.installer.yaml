@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: kts982.WinTUI
 PackageVersion: 2.12.2
@@ -15,4 +15,4 @@ Installers:
     InstallerUrl: https://github.com/kts982/wintui/releases/download/v2.12.2/wintui_2.12.2_windows_arm64.exe
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
 ManifestType: installer
-ManifestVersion: 1.12.0
+ManifestVersion: 1.28.0
