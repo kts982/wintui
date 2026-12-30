@@ -66,3 +66,24 @@ PowerShell, and WinTUI took it as a request to quit
   govulncheck reports no vulnerabilities.
 - bubbletea 2.2.0, lipgloss 2.1.1, bubbles 2.2.2, x/sys 0.50.0; CI actions
   refreshed.
+
+## Verification
+
+VirusTotal scans of the published artifacts for v2.12.2 (run 2026-12-30):
+
+| Asset | SHA256 | Detections | Report |
+|---|---|---|---|
+| `wintui_2.12.2_windows_amd64.exe` (8.1 MB) | `5822c36d80c4…` | 2/70 | [VT report](https://www.virustotal.com/gui/file/5822c36d80c4381dc9b3a87d52a4d4da8cd3e73e8dfea52d51f7d329aef3bc94) |
+| `wintui_2.12.2_windows_amd64.zip` (2.9 MB) | `4dedd6c43139…` | 1/68 | [VT report](https://www.virustotal.com/gui/file/4dedd6c4313998db3d98064631824950cc46865e562ba5b51b5700a524ba20f0) |
+| `wintui_2.12.2_windows_arm64.exe` (7.5 MB) | `42dd5aa36a7b…` | 0/68 | [VT report](https://www.virustotal.com/gui/file/42dd5aa36a7bea4fdefb7bebebaa719408b4768f66bf19a995fe9d6db7677bb2) |
+| `wintui_2.12.2_windows_arm64.zip` (2.6 MB) | `53116e3b1938…` | 0/67 | [VT report](https://www.virustotal.com/gui/file/53116e3b193884f9f77cd0dce24e1d6c9b2fbcebb61f01c24845c43274c8330b) |
+
+Detections at scan time were low-signal ML/reputation noise (Bkav, Trapmine). Microsoft Defender returned clean across all artifacts, on VirusTotal and in a local scan of the published files (signatures 1.469.20.0).
+
+Full SHA256 hashes:
+
+- `wintui_2.12.2_windows_amd64.exe`: `5822c36d80c4381dc9b3a87d52a4d4da8cd3e73e8dfea52d51f7d329aef3bc94`
+- `wintui_2.12.2_windows_amd64.zip`: `4dedd6c4313998db3d98064631824950cc46865e562ba5b51b5700a524ba20f0`
+- `wintui_2.12.2_windows_arm64.exe`: `42dd5aa36a7bea4fdefb7bebebaa719408b4768f66bf19a995fe9d6db7677bb2`
+- `wintui_2.12.2_windows_arm64.zip`: `53116e3b193884f9f77cd0dce24e1d6c9b2fbcebb61f01c24845c43274c8330b`
+
